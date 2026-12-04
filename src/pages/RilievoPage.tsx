@@ -6,9 +6,7 @@ import { InputCampo } from '../components/scheda/Campi';
 import { ScegliFoto } from '../components/scheda/Media';
 import { EditorDefunti } from '../components/scheda/SchedaForm';
 import { Dot, Field, Icona, Seg, Switch } from '../components/ui';
-import {
-  aggiornaScheda, aggiungiFoto, apriParete, creaScheda, creaStruttura, firmaCorrente, loculiPerStruttura, prossimoId, seleziona, toast, useStore,
-} from '../data/store';
+import { aggiornaScheda, aggiungiFoto, apriParete, creaScheda, creaStruttura, firmaCorrente, loculiPerStruttura, prossimoId, toast, useStore } from '../data/store';
 import { campiPer, descrizioneScheda, statoDef, tipologiaDef, useCimitero, useDatiCimitero } from '../data/selectors';
 import type { Defunto, Faccia, LatLng, Scheda, Struttura, ValoreCampo } from '../data/types';
 import { NOMI_STRUTTURA, TIPOLOGIA_STRUTTURA } from '../config/defaults';
@@ -16,7 +14,8 @@ import { decedutoDa, nomeCompleto, oggiISO } from '../lib/format';
 import { quadranteDi, vialePiuVicino } from '../lib/geo';
 import { precaricaMotore } from '../lib/ocr';
 import { riduciFoto } from '../lib/photo';
-import { href, vai } from '../router';
+import { href } from '../router';
+import { mostraSullaMappa } from '../lib/vaiMappa';
 import { tinta } from '../lib/tinta';
 
 const PASSI = ['Foto', 'Posizione', 'Classificazione', 'Anagrafica', 'Riepilogo'];
@@ -182,7 +181,7 @@ export function RilievoPage() {
           </div>
           <div className="row gap-8 row--wrap" style={{ justifyContent: 'center' }}>
             <button className="btn btn--success btn--lg" onClick={() => { const p = b.pos; esitoFoto.current = null; setB({ ...iniziale(), pos: p }); setPasso(0); setSalvata(null); }}><Plus size={18} />Rilievo successivo</button>
-            <button className="btn btn--lg" onClick={() => { vai('/mappa'); seleziona(salvata.id, { vola: true }); }}><MapPin size={18} />Vedi sulla mappa</button>
+            <button className="btn btn--lg" onClick={() => mostraSullaMappa(salvata.id)}><MapPin size={18} />Vedi sulla mappa</button>
             {salvata.strutturaId && <button className="btn btn--lg" onClick={() => apriParete(salvata.strutturaId!)}><Grid3x3 size={18} />Griglia a parete</button>}
           </div>
           <p className="small muted">Il rilievo successivo riparte da questa posizione, come sul campo.</p>

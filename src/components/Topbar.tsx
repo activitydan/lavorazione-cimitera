@@ -9,6 +9,7 @@ import { NOMI_STATO_UTENZA, nomeDefuntoUtenza, statoUtenza } from '../data/utenz
 import { dataBreve, nomeCompleto, normalizza, numero } from '../lib/format';
 import { centroide } from '../lib/geo';
 import { useTelefono } from '../lib/schermo';
+import { vaiAllaMappa } from '../lib/vaiMappa';
 import { useRotta, vai } from '../router';
 import { Seg, StatoBadge } from './ui';
 
@@ -147,7 +148,7 @@ function RicercaGlobale() {
     else if (r.k === 'utenza') vai(`/illuminazione-votiva?id=${r.u.id}`);
     else {
       // un'area si guarda sulla mappa
-      if (!['/', '/mappa'].includes(rotta.path)) vai('/mappa');
+      if (!['/', '/mappa'].includes(rotta.path)) vaiAllaMappa();
       seleziona(null);
       if (r.a.tipo === 'viale') resetFiltri({ viali: [r.a.label] });
       else resetFiltri({ quadranti: [r.a.id] });
@@ -393,8 +394,9 @@ export function Topbar() {
   );
 }
 
-export function filtraEVai(patch: Parameters<typeof setFiltri>[0], dove = '/mappa') {
+export function filtraEVai(patch: Parameters<typeof setFiltri>[0], dove?: string) {
   resetFiltri();
   setFiltri(patch);
-  vai(dove);
+  if (dove) vai(dove);
+  else vaiAllaMappa();
 }

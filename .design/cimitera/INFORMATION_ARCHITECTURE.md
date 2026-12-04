@@ -4,7 +4,7 @@ Terza stesura del 20 novembre 2026. Descrive la struttura com'è adesso nel codi
 
 **Per tornare a prima delle proposte:** etichetta `backup-prima-della-struttura` e ramo `backup/prima-della-struttura` nel repository di lavorazione (commit `dfd4e0d`).
 
-Punti fermi: menu a lista unica; la Mappa si apre dalla Dashboard e non è nel menu, né sul computer né sul telefono; niente restyling, colori e caratteri di oggi ([DESIGN.md](../../DESIGN.md)); telefono fedele al computer; niente 3D. Le parole sono quelle del [glossario](../../GLOSSARY.md).
+Punti fermi: menu a lista unica; la Mappa non è nel menu: sul computer si apre dalla Dashboard, sul telefono è la Dashboard stessa; niente restyling, colori e caratteri di oggi ([DESIGN.md](../../DESIGN.md)); telefono fedele al computer; niente 3D. Le parole sono quelle del [glossario](../../GLOSSARY.md).
 
 Dato di partenza (risposta di Dan): in ufficio le quattro cose più frequenti pesano uguale. Sono cercare una postazione o un defunto, seguire le operazioni del giorno, seguire scadenze e pagamenti, lavorare sulle concessioni. Nessuna delle quattro deve stare più lontana delle altre.
 
@@ -95,7 +95,7 @@ Indirizzi dopo il `#`. Tra parentesi chi può aprire la pagina, se non è di tut
 
 **Operatore e Amministratore, sul telefono**
 - Nel menu: Dashboard `/`, Ricerca `/ricerca`, Nuovo rilievo `/rilievo`, Manutenzioni `/manutenzioni`, Verifiche `/censimento?tab=verifiche`
-- La Mappa con i filtri `/mappa` si apre dalla Dashboard, come sul computer: mentre si è lì resta accesa la voce Dashboard
+- La pagina Mappa sul telefono non c'è (tolta il 4 dicembre 2026, chiesto da Dan): la mappa è la Dashboard, e `/mappa` porta lì. Tutto quello che diceva "sulla mappa" (dalla scheda, dopo un rilievo, dalle verifiche, dalle manutenzioni, dalla ricerca in alto) apre la Dashboard e vola sul punto
 - La scheda si apre a tutta pagina: `/scheda/ID`
 - Le altre pagine dicono "Questa pagina si usa dal computer"
 
@@ -110,7 +110,7 @@ Indirizzi dopo il `#`. Tra parentesi chi può aprire la pagina, se non è di tut
 - **Dettaglio**: una riga apre una finestra (concessione, pratica, utenza, manutenzione) o il pannello di lato (scheda). Non esiste un quarto livello: dal dettaglio si passa a un altro dettaglio con un collegamento, per esempio dalla scheda ad "Apri in Concessioni".
 - **Utility navigation**: nella barra in alto la scelta del cimitero, la ricerca, che trova tutto senza cambiare pagina, e il pulsante "Calendario", che apre il calendario in una finestra da ogni pagina. Sulla Dashboard del computer anche il pulsante verde "Nuovo". In fondo al menu l'utente (cambia ruolo, simula senza rete) e la campanella degli alert, con i filtri per categoria.
 - **Dalla Dashboard alle sezioni**: i numeri del pannello dei segnali sono collegamenti all'elenco già filtrato. Sul telefono restano le due sezioni che lì si aprono, Manutenzioni e Censimento.
-- **Mobile navigation**: menu a scomparsa da sinistra con cinque voci (la Mappa non c'è: si apre dalla Dashboard). La Dashboard è la mappa a tutto schermo con un pannello che sale dal basso (vedi "Dashboard sul telefono"): nel pannello quattro azioni rapide, Nuovo rilievo, Ricerca, Segnala, Verifiche. Il calendario si apre da "Agenda di oggi". La ricerca in alto resta su postazioni e aree; sulla Dashboard non c'è il campo, ci si arriva dall'azione rapida "Ricerca".
+- **Mobile navigation**: menu a scomparsa da sinistra con cinque voci (la Mappa non c'è: sul telefono la mappa è la Dashboard). La Dashboard è la mappa a tutto schermo con un pannello che sale dal basso (vedi "Dashboard sul telefono"): nel pannello quattro azioni rapide, Nuovo rilievo, Ricerca, Segnala, Verifiche. Il calendario si apre da "Agenda di oggi". La ricerca in alto resta su postazioni e aree; sulla Dashboard non c'è il campo, ci si arriva dall'azione rapida "Ricerca".
 - **Regola della profondità**: al massimo tre passi, menu, linguetta, dettaglio.
 
 ## Content Hierarchy
@@ -125,9 +125,9 @@ Indirizzi dopo il `#`. Tra parentesi chi può aprire la pagina, se non è di tut
 ### Dashboard sul telefono
 Chiesta da Dan il 4 dicembre 2026: l'impaginazione è quella delle app che mettono la mappa al centro (il riferimento è Life360). Colori e caratteri sono quelli di sempre.
 1. La mappa del cimitero a tutto schermo. Un tocco su una postazione apre la sua scheda.
-2. Sopra la mappa, sospesi: in alto menu, scelta del cimitero e campanella; in basso a destra, appena sopra il pannello, satellite o planimetria (uno sopra l'altro) e sotto il pulsante che apre la Mappa con i filtri. Salgono insieme al pannello. "Inquadra il cimitero" qui non c'è più: è nella Mappa con i filtri.
+2. Sopra la mappa, sospesi: in alto menu, scelta del cimitero e campanella; in basso a destra, appena sopra il pannello, satellite o planimetria (uno sopra l'altro) e sotto il pulsante dei filtri. Salgono insieme al pannello. Il pulsante apre i filtri della mappa a tutta pagina (gli stessi della Mappa del computer); chiusi i filtri la mappa resta filtrata e il pulsante mostra quanti sono accesi. Sul telefono non ci sono "inquadra il cimitero", "colora per tipologia", i quadranti sulla mappa e la bandierina di partenza: stavano nella pagina Mappa.
 3. Il pannello che sale dal basso, con tre altezze: chiuso (azioni rapide e conteggi per stato), a metà (si vede l'inizio di Agenda di oggi), aperto (tutto, e si scorre). Quando la pagina si apre è chiuso: prima si vede la mappa. Si trascina con il dito o si tocca la maniglia; da aperto si riabbassa anche tirando giù il contenuto quando è in cima.
-4. Dentro il pannello, nell'ordine: azioni rapide, conteggi per stato, Agenda di oggi, Attività recente, pannello dei segnali.
+4. Dentro il pannello, nell'ordine: azioni rapide, conteggi per stato, Agenda di oggi, Attività recente, pannello dei segnali. Un tocco su un conteggio filtra la mappa per quello stato; un altro tocco toglie il filtro.
 
 ### Ricerca
 1. Elenco delle schede o dei defunti, con l'interruttore "Schede / Defunti".

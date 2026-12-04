@@ -10,8 +10,8 @@ import { Mark, Wordmark } from './components/Logo';
 import { GrigliaParete } from './components/parete/GrigliaParete';
 import { useUtente } from './data/selectors';
 import { setUi, useStore } from './data/store';
-import { useTelefono } from './lib/schermo';
-import { useRotta, vai } from './router';
+import { seTelefono, useTelefono } from './lib/schermo';
+import { sostituisci, useRotta, vai } from './router';
 import { Dashboard } from './pages/Dashboard';
 import { MappaPage } from './pages/MappaPage';
 import { FinestraCalendario } from './components/Calendario';
@@ -34,6 +34,11 @@ function Pagina() {
   const r = useRotta();
   const utente = useUtente();
   const telefono = useTelefono();
+  // sul telefono la pagina Mappa non c'è: la mappa è la Dashboard, e i vecchi indirizzi portano lì
+  const mappaSulTelefono = telefono && r.parti[0] === 'mappa';
+  useEffect(() => {
+    if (mappaSulTelefono) sostituisci('/');
+  }, [mappaSulTelefono]);
 
   if (!paginaPermessa(r.path, utente.ruolo))
     return (
@@ -56,7 +61,7 @@ function Pagina() {
     case undefined:
       return <Dashboard />;
     case 'mappa':
-      return <MappaPage />;
+      return telefono ? <Dashboard /> : <MappaPage />;
     case 'ricerca':
       return <RicercaPage />;
     case 'scheda':
@@ -108,6 +113,8 @@ export function App() {
   useEffect(() => {
     setUi({ menuMobile: false, parete: null, modale: null, calendario: false });
     if (r.parti[0] !== 'mappa' && r.parti[0] !== undefined) setUi({ pannello: false });
+    // sul telefono la mappa è la Dashboard: lasciata quella, il volo verso un punto è finito, e tornando si rivede tutto il cimitero
+    if (seTelefono() && r.parti[0] !== undefined && r.parti[0] !== 'mappa') setUi({ volaA: null });
     // una pagina nuova si legge dall'inizio, non da dove era arrivata quella di prima
     document.querySelector('.content')?.scrollTo(0, 0);
   }, [r.path]);

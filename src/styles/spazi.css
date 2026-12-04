@@ -440,6 +440,14 @@ div.recenti__voce:hover { background: none; }
 .casa__tasti .seg button { width: 32px; height: 32px; padding: 0; justify-content: center; }
 .casa__tasti .seg-label { display: none; }
 .casa__tasti .btn { width: 40px; height: 40px; border-color: var(--border); box-shadow: var(--shadow-2); }
+/* quanti filtri sono accesi: si legge sul pulsante anche quando i filtri sono chiusi */
+.casa__filtra { position: relative; overflow: visible; }
+.casa__conta { position: absolute; top: -7px; right: -7px; box-sizing: border-box; min-width: 20px; height: 20px; padding: 0 5px; display: grid; place-items: center; border: 2px solid var(--surface); border-radius: 999px; background: var(--blu); color: #fff; font-size: 11px; font-weight: 700; line-height: 1; }
+/* i filtri della mappa coprono tutta la pagina, comandi in alto compresi: si chiudono con la X e la mappa resta filtrata */
+.casa__filtri { position: absolute; inset: 0; z-index: 800; display: flex; min-height: 0; background: var(--surface); }
+.main:has(.casa__filtri) .topbar { display: none; }
+/* la legenda dentro il pannello filtra la mappa: gli stati tolti si spengono, come nella legenda della Mappa */
+.foglio .legend__item.is-off { opacity: 0.38; }
 
 /* è sempre alto quanto da aperto: quello che non si vede sta sotto il bordo dello schermo. Si sposta, non cambia altezza.
    L'ombra è quella di --shadow-2, girata verso l'alto */

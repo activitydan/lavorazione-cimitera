@@ -1,9 +1,7 @@
 import { useState } from 'react';
 import { ClipboardCheck, Crosshair, FileText, Grid3x3, History, Lightbulb, MapPinned, Navigation, Pencil, Wrench } from 'lucide-react';
 import { NOMI_STRUTTURA, STATI_MANUTENZIONE } from '../../config/defaults';
-import {
-  aggiornaCampo, aggiornaScheda, apriParete, apriModale, impostaSpazi, indiceSchede, loculiPerStruttura, seleziona, toast, useStore,
-} from '../../data/store';
+import { aggiornaCampo, aggiornaScheda, apriParete, apriModale, impostaSpazi, indiceSchede, loculiPerStruttura, toast, useStore } from '../../data/store';
 import {
   campiPer, concessioneScheda, descrizioneScheda, labelLista, occupazioneStruttura, prioritaDef, statoConcessione, statoDef, valoreLeggibile,
 } from '../../data/selectors';
@@ -12,7 +10,8 @@ import { anniVita, data, dataBreve, dataOra, decedutoDa, eta, nomeCompleto, oggi
 import { formatCoord, googleMapsIndicazioni } from '../../lib/geo';
 import { pdfScheda } from '../../lib/pdf';
 import { useTelefono } from '../../lib/schermo';
-import { href, useRotta, vai } from '../../router';
+import { mostraSullaMappa } from '../../lib/vaiMappa';
+import { href, useRotta } from '../../router';
 import { Moroso } from '../Avvisi';
 import { DaInviare } from '../StrisciaRete';
 import { Dot, Progress, Seg, Switch, TipologiaBadge } from '../ui';
@@ -109,7 +108,7 @@ export function SchedaView({ s, estesa }: { s: Scheda; estesa?: boolean }) {
         <button className="azione" onClick={() => apriModale({ tipo: 'manutenzione', schedaId: s.id })}><Wrench size={17} />Segnala</button>
         <button className="azione" onClick={() => apriModale({ tipo: 'verifica', schedaId: s.id })}><ClipboardCheck size={17} />Verifica</button>
         <a className="azione" href={googleMapsIndicazioni(s.lat, s.lng)} target="_blank" rel="noreferrer"><Navigation size={17} />Indicazioni</a>
-        {!sullaMappa && <button className="azione" onClick={() => { vai('/mappa'); seleziona(s.id, { vola: true }); }}><MapPinned size={17} />Sulla mappa</button>}
+        {!sullaMappa && <button className="azione" onClick={() => mostraSullaMappa(s.id)}><MapPinned size={17} />Sulla mappa</button>}
       </div>
     </>
   );

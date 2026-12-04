@@ -38,6 +38,13 @@ export function vai(to: string) {
   if (window.location.hash !== h) window.location.hash = h;
 }
 
+/** Cambia pagina senza lasciare quella di prima nella cronologia: per gli indirizzi che portano altrove. */
+export function sostituisci(to: string) {
+  window.history.replaceState(null, '', `#${to}`);
+  corrente = leggi();
+  ascoltatori.forEach((f) => f());
+}
+
 export function href(to: string): string {
   return `#${to}`;
 }

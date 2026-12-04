@@ -16,6 +16,7 @@ import type { Faccia, LatLng, Quadrante, Struttura, Verifica } from '../data/typ
 import { aggiungiGiorni, data, dataBreve, dataOra, meseBreve, numero, oggiISO, percentuale } from '../lib/format';
 import { quadranteDi, vialePiuVicino } from '../lib/geo';
 import { useTelefono } from '../lib/schermo';
+import { mostraSullaMappa, vaiAllaMappa } from '../lib/vaiMappa';
 import { setQuery, useRotta, vai } from '../router';
 import { attivabile } from '../lib/tastiera';
 import { tinta } from '../lib/tinta';
@@ -309,7 +310,7 @@ function Quadranti() {
                 </div>
                 <div className="col gap-4" onClick={(e) => e.stopPropagation()}>
                   <button className="btn btn--xs btn--icon" title="Modifica" onClick={() => setModale({ q })}><Pencil size={13} /></button>
-                  <button className="btn btn--xs btn--icon" title="Filtra sulla mappa" onClick={() => { resetFiltri({ quadranti: [q.id] }); vai('/mappa'); }}><MapPinned size={13} /></button>
+                  <button className="btn btn--xs btn--icon" title="Filtra sulla mappa" onClick={() => { resetFiltri({ quadranti: [q.id] }); vaiAllaMappa(); }}><MapPinned size={13} /></button>
                   <button className="btn btn--xs btn--icon btn--danger" title="Elimina" onClick={() => { if (confirm(`Eliminare ${q.nome}? Le schede restano, senza quadrante.`)) { eliminaQuadrante(q.id); toast('Quadrante eliminato'); } }}><Trash2 size={13} /></button>
                 </div>
               </div>
@@ -565,7 +566,7 @@ function Strutture() {
                     <span className="row gap-4" style={{ justifyContent: 'flex-end' }}>
                       <button className="btn btn--xs btn--primary" onClick={() => apriParete(st.id)}><Grid3x3 size={12} />Griglia a parete</button>
                       {cont && <button className="btn btn--xs" onClick={() => seleziona(cont.id)}>Scheda</button>}
-                      <button className="btn btn--xs" onClick={() => { vai('/mappa'); if (cont) seleziona(cont.id, { vola: true, pannello: false }); }}><MapPinned size={12} />Sulla mappa</button>
+                      <button className="btn btn--xs" onClick={() => { if (cont) mostraSullaMappa(cont.id, false); else vaiAllaMappa(); }}><MapPinned size={12} />Sulla mappa</button>
                     </span>
                   </td>
                 </tr>

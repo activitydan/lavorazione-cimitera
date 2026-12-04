@@ -1,17 +1,19 @@
-import { Fragment, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, History, MapPinPlus, Maximize2, Search, SlidersHorizontal, Wrench } from 'lucide-react';
 import { CALENDARI } from '../components/Calendario';
+import { FilterPanel } from '../components/FilterPanel';
 import { Foglio } from '../components/Foglio';
 import { CemeteryMap } from '../components/map/CemeteryMap';
 import { SceltaStileMappa } from '../components/Topbar';
 import { Avatar, Dot } from '../components/ui';
 import { apriModale, resetFiltri, seleziona, setFiltri, setUi, useStore } from '../data/store';
-import { conta, labelLista, useCimitero, useDatiCimitero, useSchedeCimitero } from '../data/selectors';
+import { conta, contaFiltriAttivi, labelLista, useCimitero, useDatiCimitero, useSchedeCimitero, useSchedeFiltrate } from '../data/selectors';
 import { COLORI_OPERAZIONE, NOMI_OPERAZIONE } from '../data/pratiche';
 import { righeScadenzario, statoAvviso, ultimaLettera } from '../data/scadenze';
 import { adessoISO, aggiungiGiorni, dataBreve, nomeCompleto, numero, oggiISO, percentuale } from '../lib/format';
 import { useTelefono } from '../lib/schermo';
 import { href, vai } from '../router';
+import { useConteggiStrutture } from './MappaPage';
 import { statoEffettivo } from '../data/concessioni';
 import { attivitaRecenti, type Attivita } from '../data/attivita';
 import { indiceUtenze, statoUtenza } from '../data/utenze';
@@ -94,9 +96,31 @@ export function Dashboard() {
   const config = useStore((s) => s.config);
   const db = useStore((s) => s.db);
   const stileMappa = useStore((s) => s.ui.stileMappa);
-  // sul telefono la Dashboard è la stessa del computer, in colonna: mappa piccola in alto, poi i riquadri
   const telefono = useTelefono();
   const casa = useRef<HTMLDivElement>(null);
+  // Sul telefono questa è l'unica mappa: ha i filtri (gli stessi della pagina Mappa del computer) e segna la scheda scelta.
+  const filtri = useStore((s) => s.filtri);
+  const filtrate = useSchedeFiltrate();
+  const selezionata = useStore((s) => s.ui.selezionata);
+  const [filtriAperti, setFiltriAperti] = useState(false);
+  const pulsanteFiltri = useRef<HTMLButtonElement>(null);
+  const finestraFiltri = useRef<HTMLElement>(null);
+  // i filtri aperti si chiudono anche con Esc; la tastiera entra nella finestra e, chiusa, torna sul pulsante
+  useEffect(() => {
+    if (!filtriAperti) return;
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFiltriAperti(false);
+    };
+    document.addEventListener('keydown', esc);
+    finestraFiltri.current?.querySelector<HTMLElement>('button[aria-label="Chiudi filtri"]')?.focus();
+    const pulsante = pulsanteFiltri.current;
+    return () => {
+      document.removeEventListener('keydown', esc);
+      pulsante?.focus();
+    };
+  }, [filtriAperti]);
+  const filtriAttivi = contaFiltriAttivi(filtri);
+  const conteggi = useConteggiStrutture(filtrate, filtriAttivi > 0);
   const { quadranti, strutture, viali, aree, manutenzioni } = useDatiCimitero();
   const domani = aggiungiGiorni(oggiISO(), 1);
   // il lavoro in programma oggi e domani: operazioni cimiteriali e manutenzioni, nell'ordine in cui si fanno
@@ -180,15 +204,29 @@ export function Dashboard() {
     vai('/mappa');
   };
 
+  // sul telefono un tocco sulla legenda filtra la mappa qui, senza cambiare pagina: un altro tocco toglie il filtro
+  const filtraStato = (id: string) => {
+    const lista = filtri.stati;
+    setFiltri({ stati: lista.length === 1 && lista[0] === id ? [] : lista.includes(id) ? lista.filter((x) => x !== id) : [...lista, id] });
+  };
   const legenda = (
     <div className="bento__map-legend">
-      {config.stati.filter((s) => !s.archiviato).map((s) => (
-        <button key={s.id} className="legend__item" onClick={() => vaiMappa({ stati: [s.id] })} title="Vedi sulla mappa">
-          <Dot colore={s.colore} />
-          {s.label}
-          <b className="mono">{numero(perStato[s.id] ?? 0)}</b>
-        </button>
-      ))}
+      {config.stati.filter((s) => !s.archiviato).map((s) => {
+        const spento = telefono && filtri.stati.length > 0 && !filtri.stati.includes(s.id);
+        return (
+          <button
+            key={s.id}
+            className={`legend__item ${spento ? 'is-off' : ''}`}
+            onClick={() => (telefono ? filtraStato(s.id) : vaiMappa({ stati: [s.id] }))}
+            title={telefono ? 'Filtra la mappa' : 'Vedi sulla mappa'}
+            aria-pressed={telefono ? filtri.stati.includes(s.id) : undefined}
+          >
+            <Dot colore={s.colore} />
+            {s.label}
+            <b className="mono">{numero(perStato[s.id] ?? 0)}</b>
+          </button>
+        );
+      })}
     </div>
   );
   const agendaDiOggi = (
@@ -239,20 +277,24 @@ export function Dashboard() {
         <div className="casa__mappa">
           <CemeteryMap
             cimitero={cimitero}
-            schede={schede}
+            schede={filtrate}
             strutture={strutture}
+            conteggiStrutture={conteggi}
             viali={viali}
             aree={aree}
             stile={stileMappa}
+            selezionata={selezionata}
             etichetteViali={false}
-            segueVolo={false}
             onSelect={(id) => seleziona(id)}
           />
         </div>
-        {/* in basso a destra, appena sopra il pannello: satellite o planimetria, e sotto la Mappa con i filtri */}
+        {/* in basso a destra, appena sopra il pannello: satellite o planimetria, e sotto i filtri della mappa */}
         <div className="casa__tasti">
           <SceltaStileMappa />
-          <a className="btn btn--icon" href={href('/mappa')} aria-label="Apri la mappa con i filtri" title="Mappa con i filtri"><SlidersHorizontal size={18} /></a>
+          <button ref={pulsanteFiltri} className="btn btn--icon casa__filtra" onClick={() => setFiltriAperti(true)} aria-haspopup="dialog" aria-label={filtriAttivi ? `Filtri della mappa: ${filtriAttivi === 1 ? 'uno acceso' : `${filtriAttivi} accesi`}` : 'Filtri della mappa'} title="Filtri">
+            <SlidersHorizontal size={18} />
+            {filtriAttivi > 0 && <span className="casa__conta" aria-hidden="true">{filtriAttivi}</span>}
+          </button>
         </div>
         <Foglio contenitore={casa} etichetta="Cosa c'è da fare oggi">
           <div className="bento__azioni azioni-grid">
@@ -266,6 +308,12 @@ export function Dashboard() {
           <AttivitaRecente />
           {segnali}
         </Foglio>
+        {/* i filtri coprono tutta la pagina; chiusi, la mappa resta filtrata e il pulsante dice quanti sono accesi */}
+        {filtriAperti && (
+          <aside ref={finestraFiltri} className="casa__filtri" role="dialog" aria-modal="true" aria-label="Filtri della mappa">
+            <FilterPanel risultati={filtrate.length} totale={schede.length} onChiudi={() => setFiltriAperti(false)} />
+          </aside>
+        )}
       </div>
     );
 

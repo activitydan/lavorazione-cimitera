@@ -14,7 +14,8 @@ import { righeManutenzioni, scaricaExcel } from '../lib/excel';
 import { aggiungiGiorni, dataBreve, data, normalizza, numero, oggiISO } from '../lib/format';
 import { segnapostoImmagine } from '../lib/photo';
 import { useTelefono } from '../lib/schermo';
-import { setQuery, useRotta, vai } from '../router';
+import { vaiAllaMappa } from '../lib/vaiMappa';
+import { setQuery, useRotta } from '../router';
 import { useEsc } from '../lib/tastiera';
 import { tinta } from '../lib/tinta';
 import { Calendario } from '../components/Calendario';
@@ -68,7 +69,7 @@ export function ManutenzioniPage() {
 
   const sel = selId ? db.manutenzioni.find((m) => m.id === selId) : undefined;
   const conta = (st: string) => manutenzioni.filter((m) => m.stato === st).length;
-  const vediMappa = () => { resetFiltri({ stati: ['da_manutenzionare'] }); vai('/mappa'); };
+  const vediMappa = () => { resetFiltri({ stati: ['da_manutenzionare'] }); vaiAllaMappa(); };
   const esporta = () => scaricaExcel(`CimiTera_manutenzioni_${oggi}`, [{ nome: 'Manutenzioni', righe: righeManutenzioni(lista, db, config) }]);
   const righe = paginaDi(lista, pagina, PER_PAGINA);
 

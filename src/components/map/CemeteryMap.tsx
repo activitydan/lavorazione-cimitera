@@ -391,15 +391,10 @@ export function MapAnchor({ lat, lng, children, offsetY = 14 }: { lat: number; l
   );
 }
 
-export function ZoomControls({ onLocate, onRiduci }: { onLocate?: () => void; onRiduci?: () => void }) {
+export function ZoomControls({ onLocate }: { onLocate?: () => void }) {
   const m = useMappa();
   return (
     <div className="map-ctrl">
-      {onRiduci && (
-        <button className="map-ctrl__btn" onClick={onRiduci} aria-label="Torna alla Dashboard" title="Torna alla Dashboard">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" /></svg>
-        </button>
-      )}
       <button className="map-ctrl__btn" onClick={() => m?.zoomIn(0.75)} aria-label="Ingrandisci">+</button>
       <button className="map-ctrl__btn" onClick={() => m?.zoomOut(0.75)} aria-label="Riduci">−</button>
       {onLocate && (
