@@ -14,7 +14,7 @@ Dato di partenza (risposta di Dan): in ufficio le quattro cose più frequenti pe
 |---|---|---|
 | 1 | La ricerca in alto trova postazioni e defunti, concessioni, pratiche, utenze votive e aree, divise per gruppo. Una postazione si apre nel pannello di lato sulla pagina dove sei; concessione, pratica e utenza aprono la loro finestra; solo le aree portano alla Mappa. | Trovava solo postazioni e aree e portava sempre alla Mappa. |
 | 2 | Sul computer il pulsante verde della Dashboard è "Nuovo", con cinque scelte: Pratica, Concessione, Allaccio votivo, Segnalazione di manutenzione, Rilievo. | C'era solo "Nuovo rilievo". |
-| 3 | Sulla Dashboard il riquadro "Scadenze e pagamenti": in scadenza, scadute, da pagare, morosi. | C'era "Attività recente", che ripeteva il Registro modifiche. |
+| 3 | Sulla Dashboard il riquadro "Scadenze e pagamenti": in scadenza, scadute, da pagare, morosi. | C'era "Attività recente". Poi è tornata, sotto Agenda di oggi: vedi "Un'agenda sola". |
 | 4 | Ordine del menu: Dashboard, Ricerca, Operazioni cimiteriali, Concessioni, Illuminazione votiva, Scadenze e pagamenti, Manutenzioni, Censimento. | Censimento e Manutenzioni venivano prima delle voci d'ufficio. |
 | 5 | La vista a giorni si chiama "Calendario" ovunque. | In Operazioni cimiteriali si chiamava "Agenda". |
 | 6 | Un calendario solo, lo stesso componente per tutti. Poi riunito in una finestra sola: vedi sotto. | Tre calendari diversi. |
@@ -38,10 +38,11 @@ Dopo le dieci proposte restava un problema, segnalato da Dan: la stessa agenda s
 | Le notifiche | La campanella | Solo cose successe o da decidere; non ripete più l'agenda. |
 | Scegliere il giorno di una manutenzione | Manutenzioni › Programmazione | È uno strumento di lavoro, non un secondo calendario da consultare. |
 
-- La Dashboard sta di nuovo in una schermata: mappa, Agenda di oggi, e sotto il pannello dei segnali.
+- La Dashboard sta di nuovo in una schermata: mappa, a destra Agenda di oggi e sotto di lei Attività recente, in basso il pannello dei segnali.
+- "Attività recente" è tornata su richiesta di Dan: le ultime cose fatte nell'app, da chiunque e in ogni sezione (rilievi, operazioni eseguite, segnalazioni, verifiche chiuse, pagamenti, invii DAT, richieste delle agenzie, concessioni e utenze), cinque per volta, con le frecce per andare indietro. Non è il Registro modifiche di Amministrazione, che segna solo i cambi di regole, operatori e agenzie: era sbagliato dire che lo ripeteva.
 - Il pannello dei segnali ha le sei sezioni di lavoro nell'ordine del menu (Operazioni cimiteriali, Concessioni, Illuminazione votiva, Scadenze e pagamenti, Manutenzioni, Censimento), ognuna con tre numeri: dice se in quella sezione c'è qualcosa che aspetta. Ha preso il posto dei tre riquadri Censimento, Manutenzione, Scadenze e pagamenti, che avevano forme diverse e lasciavano fuori metà delle sezioni.
 - Nel pannello non c'è "Apri": porterebbe dove porta già il menu. Ogni numero apre invece l'elenco già filtrato, cosa che il menu non fa.
-- "Agenda di oggi" mostra operazioni cimiteriali e manutenzioni di oggi e di domani, divise per giorno.
+- "Agenda di oggi" mostra operazioni cimiteriali e manutenzioni di oggi e di domani, divise per giorno. Sul computer si scorre dentro il suo riquadro, con la barra sempre in vista.
 - Operazioni cimiteriali ha due linguette, Pratiche e Registro. I vecchi collegamenti alla linguetta Calendario aprono la finestra del calendario.
 - Sul telefono il comando è "Calendario" nell'intestazione di "Agenda di oggi".
 - Da ricordare: il calendario dentro la Dashboard era stato chiesto dal cliente nella chiamata del 14 novembre. Ora si apre dal pulsante in alto.
@@ -108,7 +109,7 @@ Indirizzi dopo il `#`. Tra parentesi chi può aprire la pagina, se non è di tut
 - **Dettaglio**: una riga apre una finestra (concessione, pratica, utenza, manutenzione) o il pannello di lato (scheda). Non esiste un quarto livello: dal dettaglio si passa a un altro dettaglio con un collegamento, per esempio dalla scheda ad "Apri in Concessioni".
 - **Utility navigation**: nella barra in alto la scelta del cimitero, la ricerca, che trova tutto senza cambiare pagina, e il pulsante "Calendario", che apre il calendario in una finestra da ogni pagina. Sulla Dashboard del computer anche il pulsante verde "Nuovo". In fondo al menu l'utente (cambia ruolo, simula senza rete) e la campanella degli alert, con i filtri per categoria.
 - **Dalla Dashboard alle sezioni**: i numeri del pannello dei segnali sono collegamenti all'elenco già filtrato. Sul telefono restano le due sezioni che lì si aprono, Manutenzioni e Censimento.
-- **Mobile navigation**: menu a scomparsa da sinistra con sei voci. Sulla Dashboard quattro azioni rapide: Nuovo rilievo, Ricerca, Segnala, Verifiche. Il calendario si apre da "Agenda di oggi". La ricerca in alto resta su postazioni e aree.
+- **Mobile navigation**: menu a scomparsa da sinistra con sei voci. La Dashboard è la mappa a tutto schermo con un pannello che sale dal basso (vedi "Dashboard sul telefono"): nel pannello quattro azioni rapide, Nuovo rilievo, Ricerca, Segnala, Verifiche. Il calendario si apre da "Agenda di oggi". La ricerca in alto resta su postazioni e aree; sulla Dashboard non c'è il campo, ci si arriva dall'azione rapida "Ricerca".
 - **Regola della profondità**: al massimo tre passi, menu, linguetta, dettaglio.
 
 ## Content Hierarchy
@@ -116,8 +117,16 @@ Indirizzi dopo il `#`. Tra parentesi chi può aprire la pagina, se non è di tut
 ### Dashboard
 1. Mappa con i conteggi per stato: è la vista d'insieme del cimitero e la porta della Mappa grande.
 2. Agenda di oggi: operazioni e manutenzioni di oggi e di domani.
+   Sotto, Attività recente: le ultime cinque cose fatte, con le frecce per quelle di prima.
 3. Pannello dei segnali: le sei sezioni di lavoro nell'ordine del menu, tre numeri ciascuna. Ogni numero apre l'elenco già filtrato; lo zero è spento, il rosso segna ciò che è in ritardo (morosi, manutenzioni urgenti, verifiche in ritardo).
 4. Tutto in una schermata, senza scorrere. Il calendario completo si apre dal pulsante in alto.
+
+### Dashboard sul telefono
+Chiesta da Dan il 4 dicembre 2026: l'impaginazione è quella delle app che mettono la mappa al centro (il riferimento è Life360). Colori e caratteri sono quelli di sempre.
+1. La mappa del cimitero a tutto schermo. Un tocco su una postazione apre la sua scheda.
+2. Sopra la mappa, sospesi: in alto menu, scelta del cimitero e campanella; a destra satellite o planimetria, la Mappa con i filtri e "inquadra il cimitero".
+3. Il pannello che sale dal basso, con tre altezze: chiuso (azioni rapide e conteggi per stato), a metà (si vede l'inizio di Agenda di oggi), aperto (tutto, e si scorre). Si trascina con il dito o si tocca la maniglia; da aperto si riabbassa anche tirando giù il contenuto quando è in cima.
+4. Dentro il pannello, nell'ordine: azioni rapide, conteggi per stato, Agenda di oggi, Attività recente, pannello dei segnali.
 
 ### Ricerca
 1. Elenco delle schede o dei defunti, con l'interruttore "Schede / Defunti".
@@ -274,7 +283,7 @@ Le linguette seguono il giro: cosa scade (Scadenzario), la lettera che parte (In
 | Finestra di dettaglio | Concessione, pratica, utenza, manutenzione | Si apre con `?id=` e si chiude con Esc. |
 | Calendario (`src/components/Calendario.tsx`) | Finestra del calendario, Manutenzioni › Programmazione, Agenzia funebre, Amministrazione › Agenzie | Finestra: tutto, mese o settimana, un cimitero o tutti. Programmazione: solo manutenzioni, con "Da programmare" e la scelta del giorno. Agenzia: solo le sue operazioni. |
 | Ricerca in alto | Barra in alto | Sul telefono solo postazioni e aree. |
-| Mappa | Dashboard, Mappa, Censimento › Quadranti, Nuovo rilievo, Cittadino | Sulla Dashboard del telefono è ferma. |
+| Mappa | Dashboard, Mappa, Censimento › Quadranti, Nuovo rilievo, Cittadino | Sulla Dashboard del telefono è a tutto schermo, sotto il pannello che sale dal basso. |
 | Griglia a parete | Colombari e cappelle, scheda, Mappa | |
 | Esporta | Ricerca, Concessioni, Illuminazione votiva, Manutenzioni | In Ricerca apre una finestra con Excel, PDF e totali; nelle altre scarica subito l'Excel dell'elenco. |
 | Campanella | Menu sul computer, barra sul telefono | Filtri per categoria. |

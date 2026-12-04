@@ -1,7 +1,9 @@
-import { Fragment, useMemo, useState } from 'react';
-import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, History, MapPinPlus, Maximize2, Search, Wrench } from 'lucide-react';
+import { Fragment, useMemo, useRef, useState } from 'react';
+import type L from 'leaflet';
+import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, History, MapPinPlus, Maximize2, Search, SlidersHorizontal, Wrench } from 'lucide-react';
 import { CALENDARI } from '../components/Calendario';
-import { CemeteryMap } from '../components/map/CemeteryMap';
+import { Foglio } from '../components/Foglio';
+import { CemeteryMap, ZoomControls } from '../components/map/CemeteryMap';
 import { SceltaStileMappa } from '../components/Topbar';
 import { Avatar, Dot } from '../components/ui';
 import { apriModale, resetFiltri, seleziona, setFiltri, setUi, useStore } from '../data/store';
@@ -95,6 +97,8 @@ export function Dashboard() {
   const stileMappa = useStore((s) => s.ui.stileMappa);
   // sul telefono la Dashboard è la stessa del computer, in colonna: mappa piccola in alto, poi i riquadri
   const telefono = useTelefono();
+  const casa = useRef<HTMLDivElement>(null);
+  const mappa = useRef<L.Map | null>(null);
   const { quadranti, strutture, viali, aree, manutenzioni } = useDatiCimitero();
   const domani = aggiungiGiorni(oggiISO(), 1);
   // il lavoro in programma oggi e domani: operazioni cimiteriali e manutenzioni, nell'ordine in cui si fanno
@@ -178,9 +182,100 @@ export function Dashboard() {
     vai('/mappa');
   };
 
+  const legenda = (
+    <div className="bento__map-legend">
+      {config.stati.filter((s) => !s.archiviato).map((s) => (
+        <button key={s.id} className="legend__item" onClick={() => vaiMappa({ stati: [s.id] })} title="Vedi sulla mappa">
+          <Dot colore={s.colore} />
+          {s.label}
+          <b className="mono">{numero(perStato[s.id] ?? 0)}</b>
+        </button>
+      ))}
+    </div>
+  );
+  const agendaDiOggi = (
+    <Widget titolo="Agenda di oggi" icona={<CalendarDays size={16} />} className="bento__alert"
+      azione={telefono ? <button className="widget__link" onClick={() => setUi({ calendario: true })}>Calendario<ArrowRight size={14} /></button> : undefined}>
+      <div className="alert-list">
+        {agenda.length === 0 && <p className="small muted">Niente in programma oggi e domani.</p>}
+        {(telefono ? agenda.slice(0, 5) : agenda).map((v, i, lista) => (
+          <Fragment key={v.id}>
+            {(i === 0 || lista[i - 1].giorno !== v.giorno) && <div className="agenda-giorno">{v.giorno === oggi ? 'Oggi' : 'Domani'}</div>}
+            <a className="alert-item" href={href(v.link)}>
+              <span className="alert-dot" style={{ background: v.colore }} />
+              <span className="grow">
+                <b>{v.ora ? `${v.ora} · ` : ''}{v.titolo}</b>
+                <span className="small muted">{v.sotto}</span>
+              </span>
+            </a>
+          </Fragment>
+        ))}
+        {telefono && agenda.length > 5 && <p className="small muted">E altre {agenda.length - 5}: le trovi nel calendario.</p>}
+      </div>
+    </Widget>
+  );
+  const segnali = (
+    <section className="card segnali" aria-label="Cosa aspetta in ogni sezione">
+      {blocchi.filter((b) => !telefono || b.campo).map((b) => (
+        <div key={b.titolo} className="segnali__blocco">
+          <h3>{b.titolo}</h3>
+          <div className="mini-kpis">
+            {b.voci.map((v) => (
+              <a key={v.label} href={v.link ? href(v.link) : undefined} title={v.nota} className={`${v.alto && v.n !== 0 ? 'is-danger' : ''} ${v.n === 0 ? 'is-zero' : ''}`}>
+                <b>{typeof v.n === 'number' ? numero(v.n) : v.n}</b>
+                <span>{v.label}</span>
+              </a>
+            ))}
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+
+  // Sul telefono la pagina principale è la mappa a tutto schermo: i comandi stanno sospesi sopra,
+  // il resto sta nel pannello che sale dal basso e si trascina.
+  if (telefono)
+    return (
+      <div className="casa" ref={casa}>
+        <h1 className="sr-only">Dashboard · {cimitero.nome}</h1>
+        <div className="casa__mappa">
+          <CemeteryMap
+            cimitero={cimitero}
+            schede={schede}
+            strutture={strutture}
+            viali={viali}
+            aree={aree}
+            stile={stileMappa}
+            etichetteViali={false}
+            segueVolo={false}
+            onSelect={(id) => seleziona(id)}
+            onReady={(m) => { mappa.current = m; }}
+          >
+            <ZoomControls onLocate={() => mappa.current?.fitBounds(cimitero.perimetro, { padding: [20, 20] })} />
+          </CemeteryMap>
+        </div>
+        <div className="casa__tasti">
+          <SceltaStileMappa />
+          <a className="btn btn--icon" href={href('/mappa')} aria-label="Apri la mappa con i filtri" title="Mappa con i filtri"><SlidersHorizontal size={18} /></a>
+        </div>
+        <Foglio contenitore={casa} etichetta="Cosa c'è da fare oggi">
+          <div className="bento__azioni azioni-grid">
+            <button className="azione azione--verde" onClick={() => vai('/rilievo')}><MapPinPlus size={18} />Nuovo rilievo</button>
+            <button className="azione" onClick={() => vai('/ricerca')}><Search size={18} />Ricerca</button>
+            <button className="azione" onClick={() => apriModale({ tipo: 'manutenzione' })}><Wrench size={18} />Segnala</button>
+            <button className="azione" onClick={() => vai('/censimento?tab=verifiche')}><ClipboardCheck size={18} />Verifiche</button>
+          </div>
+          {legenda}
+          {agendaDiOggi}
+          <AttivitaRecente />
+          {segnali}
+        </Foglio>
+      </div>
+    );
+
   return (
-    <div className={`page page--home ${telefono ? 'page--home-tel' : ''}`}>
-      {/* senza intestazione: "Nuovo rilievo" sta nella barra in alto, come nel frame Figma */}
+    <div className="page page--home">
+      {/* senza intestazione: "Nuovo" sta nella barra in alto, come nel frame Figma */}
       <h1 className="sr-only">Dashboard · {cimitero.nome}</h1>
       <div className="bento">
         <section className="card bento__map">
@@ -192,7 +287,6 @@ export function Dashboard() {
             aree={aree}
             stile={stileMappa}
             compatta
-            ferma={telefono}
             etichetteViali={false}
             segueVolo={false}
             onSelect={(id) => {
@@ -202,67 +296,17 @@ export function Dashboard() {
           />
           <div className="bento__map-top">
             <div className="bento__map-seg"><SceltaStileMappa /></div>
-            <a className="btn btn--sm" href={href('/mappa')}><Maximize2 size={14} />{telefono ? 'Schermo intero' : 'Apri la mappa'}</a>
+            <a className="btn btn--sm" href={href('/mappa')}><Maximize2 size={14} />Apri la mappa</a>
           </div>
-          <div className="bento__map-legend">
-            {config.stati.filter((s) => !s.archiviato).map((s) => (
-              <button key={s.id} className="legend__item" onClick={() => vaiMappa({ stati: [s.id] })} title="Vedi sulla mappa">
-                <Dot colore={s.colore} />
-                {s.label}
-                <b className="mono">{numero(perStato[s.id] ?? 0)}</b>
-              </button>
-            ))}
-          </div>
+          {legenda}
         </section>
-
-        {telefono && (
-          <div className="bento__azioni azioni-grid">
-            <button className="azione azione--verde" onClick={() => vai('/rilievo')}><MapPinPlus size={18} />Nuovo rilievo</button>
-            <button className="azione" onClick={() => vai('/ricerca')}><Search size={18} />Ricerca</button>
-            <button className="azione" onClick={() => apriModale({ tipo: 'manutenzione' })}><Wrench size={18} />Segnala</button>
-            <button className="azione" onClick={() => vai('/censimento?tab=verifiche')}><ClipboardCheck size={18} />Verifiche</button>
-          </div>
-        )}
 
         <div className="bento__lato">
-        <Widget titolo="Agenda di oggi" icona={<CalendarDays size={16} />} className="bento__alert"
-          azione={telefono ? <button className="widget__link" onClick={() => setUi({ calendario: true })}>Calendario<ArrowRight size={14} /></button> : undefined}>
-          <div className="alert-list">
-            {agenda.length === 0 && <p className="small muted">Niente in programma oggi e domani.</p>}
-            {(telefono ? agenda.slice(0, 5) : agenda).map((v, i, lista) => (
-              <Fragment key={v.id}>
-                {(i === 0 || lista[i - 1].giorno !== v.giorno) && <div className="agenda-giorno">{v.giorno === oggi ? 'Oggi' : 'Domani'}</div>}
-                <a className="alert-item" href={href(v.link)}>
-                  <span className="alert-dot" style={{ background: v.colore }} />
-                  <span className="grow">
-                    <b>{v.ora ? `${v.ora} · ` : ''}{v.titolo}</b>
-                    <span className="small muted">{v.sotto}</span>
-                  </span>
-                </a>
-              </Fragment>
-            ))}
-            {telefono && agenda.length > 5 && <p className="small muted">E altre {agenda.length - 5}: le trovi nel calendario.</p>}
-          </div>
-        </Widget>
-        <AttivitaRecente />
+          {agendaDiOggi}
+          <AttivitaRecente />
         </div>
 
-        {/* il calendario grande, sotto tutta la mappa: tutto ciò che è in programma */}
-        <section className="card segnali" aria-label="Cosa aspetta in ogni sezione">
-          {blocchi.filter((b) => !telefono || b.campo).map((b) => (
-            <div key={b.titolo} className="segnali__blocco">
-              <h3>{b.titolo}</h3>
-              <div className="mini-kpis">
-                {b.voci.map((v) => (
-                  <a key={v.label} href={v.link ? href(v.link) : undefined} title={v.nota} className={`${v.alto && v.n !== 0 ? 'is-danger' : ''} ${v.n === 0 ? 'is-zero' : ''}`}>
-                    <b>{typeof v.n === 'number' ? numero(v.n) : v.n}</b>
-                    <span>{v.label}</span>
-                  </a>
-                ))}
-              </div>
-            </div>
-          ))}
-        </section>
+        {segnali}
       </div>
     </div>
   );

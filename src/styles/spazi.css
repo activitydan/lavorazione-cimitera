@@ -420,3 +420,54 @@ div.recenti__voce:hover { background: none; }
   .bento__lato .bento__alert { max-height: none; min-height: 0; }
   .bento__lato .bento__alert .widget__body, .bento__recenti .widget__body { overflow: visible; }
 }
+
+
+/* ---------- Telefono, pagina principale: mappa a tutto schermo, comandi sospesi, pannello che sale dal basso ---------- */
+/* --foglio-h è quanto si vede del pannello: la scrive Foglio.tsx, e i comandi della mappa la seguono.
+   --foglio-basso (chiuso) e --foglio-sopra (lo spazio che resta in alto da aperto) sono gli stessi numeri di Foglio.tsx */
+.casa { position: relative; height: 100%; overflow: hidden; isolation: isolate; --foglio-basso: 156px; --foglio-sopra: 60px; --foglio-h: 44dvh; }
+/* la mappa si ferma dove comincia il pannello chiuso: così il cimitero resta inquadrato nella parte che si vede */
+.casa__mappa { position: absolute; inset: 0 0 calc(var(--foglio-basso) - 8px) 0; }
+.casa__mappa .cmap { position: absolute; inset: 0; min-height: 0; }
+/* dei comandi della mappa resta solo "inquadra il cimitero": lo zoom si fa con le dita */
+.casa .map-ctrl { left: auto; top: auto; right: 12px; bottom: 20px; transform: translateY(calc(var(--foglio-basso) - var(--foglio-h))); transition: transform 0.25s ease, opacity 0.15s; }
+.casa .map-ctrl__btn:not(:last-child) { display: none; }
+.casa:has(.foglio--alto) .map-ctrl { opacity: 0; pointer-events: none; }
+.casa__tasti { position: absolute; z-index: 500; top: 64px; right: 12px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.casa__tasti .seg { padding: 3px; background: var(--surface); border-color: var(--border); box-shadow: var(--shadow-2); }
+.casa__tasti .seg-label { display: none; }
+.casa__tasti .btn { width: 40px; height: 40px; border-color: var(--border); box-shadow: var(--shadow-2); }
+
+/* è sempre alto quanto da aperto: quello che non si vede sta sotto il bordo dello schermo. Si sposta, non cambia altezza.
+   L'ombra è quella di --shadow-2, girata verso l'alto */
+.foglio { position: absolute; z-index: 600; left: 0; right: 0; bottom: 0; height: calc(100% - var(--foglio-sopra)); display: flex; flex-direction: column; background: var(--surface); border-top: 1px solid var(--border); border-radius: var(--radius) var(--radius) 0 0; box-shadow: 0 -6px 16px rgba(16, 24, 40, 0.12); transform: translateY(calc(100% - var(--foglio-h))); transition: transform 0.25s ease; will-change: transform; touch-action: none; }
+.casa--trascina .foglio, .casa--trascina .map-ctrl { transition: none; }
+.foglio__maniglia { position: relative; flex: none; display: grid; place-items: center; height: 28px; border: none; background: none; cursor: grab; touch-action: none; border-radius: var(--radius) var(--radius) 0 0; }
+/* la zona che si prende con il dito è più alta della maniglia: sporge un po' sopra il pannello */
+.foglio__maniglia::after { content: ''; position: absolute; inset: -16px 0 0; }
+.foglio__maniglia::before { content: ''; width: 40px; height: 4px; border-radius: 999px; background: var(--border-strong); }
+.foglio__maniglia:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--blu); }
+.foglio__corpo { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+/* aperto del tutto, il contenuto si scorre con il dito */
+.foglio--alto .foglio__corpo { overflow: hidden auto; touch-action: pan-y; overscroll-behavior: contain; padding-bottom: env(safe-area-inset-bottom); }
+/* dentro il pannello le sezioni non hanno la cornice del riquadro: le separa una riga */
+.foglio .bento__azioni { flex: none; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 0 12px 12px; }
+.foglio .bento__azioni .azione { min-height: 64px; font-size: 12px; line-height: 1.2; }
+.foglio .bento__map-legend { position: static; flex: none; flex-wrap: nowrap; gap: 6px; padding: 0 12px 12px; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; }
+.foglio .bento__map-legend::-webkit-scrollbar { display: none; }
+.foglio .bento__map-legend .legend__item { flex: none; white-space: nowrap; box-shadow: none; border: 1px solid var(--border); }
+.foglio .card { flex: none; border: none; border-top: 1px solid var(--border); border-radius: 0; }
+.foglio .bento__alert, .foglio .bento__recenti { height: auto; max-height: none; min-height: 0; }
+.foglio .widget__body { overflow: visible; }
+.foglio .segnali { background: var(--border); border-bottom: 1px solid var(--border); }
+
+/* la barra in alto sulla pagina principale del telefono: niente fascia, solo i comandi sospesi sopra la mappa */
+@media (max-width: 760px) {
+  /* tre comandi: menu a sinistra, cimitero al centro, campanella a destra */
+  .main:has(.casa) .topbar { height: 0; padding: 0 12px; border: none; background: transparent; overflow: visible; align-items: flex-start; justify-content: space-between; }
+  .main:has(.casa) .topbar > * { margin-top: 12px; }
+  .main:has(.casa) .topbar .gsearch, .main:has(.casa) .topbar .grow { display: none; }
+  .main:has(.casa) .topbar .cim-select { height: 40px; border-color: var(--border); box-shadow: var(--shadow-2); }
+  .main:has(.casa) .topbar .cim-select__name { max-width: 190px; }
+  .main:has(.casa) .topbar .icon-btn { background: var(--surface); border-color: var(--border); box-shadow: var(--shadow-2); }
+}
