@@ -1,9 +1,8 @@
 import { Fragment, useMemo, useRef, useState } from 'react';
-import type L from 'leaflet';
 import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, History, MapPinPlus, Maximize2, Search, SlidersHorizontal, Wrench } from 'lucide-react';
 import { CALENDARI } from '../components/Calendario';
 import { Foglio } from '../components/Foglio';
-import { CemeteryMap, ZoomControls } from '../components/map/CemeteryMap';
+import { CemeteryMap } from '../components/map/CemeteryMap';
 import { SceltaStileMappa } from '../components/Topbar';
 import { Avatar, Dot } from '../components/ui';
 import { apriModale, resetFiltri, seleziona, setFiltri, setUi, useStore } from '../data/store';
@@ -98,7 +97,6 @@ export function Dashboard() {
   // sul telefono la Dashboard è la stessa del computer, in colonna: mappa piccola in alto, poi i riquadri
   const telefono = useTelefono();
   const casa = useRef<HTMLDivElement>(null);
-  const mappa = useRef<L.Map | null>(null);
   const { quadranti, strutture, viali, aree, manutenzioni } = useDatiCimitero();
   const domani = aggiungiGiorni(oggiISO(), 1);
   // il lavoro in programma oggi e domani: operazioni cimiteriali e manutenzioni, nell'ordine in cui si fanno
@@ -249,11 +247,9 @@ export function Dashboard() {
             etichetteViali={false}
             segueVolo={false}
             onSelect={(id) => seleziona(id)}
-            onReady={(m) => { mappa.current = m; }}
-          >
-            <ZoomControls onLocate={() => mappa.current?.fitBounds(cimitero.perimetro, { padding: [20, 20] })} />
-          </CemeteryMap>
+          />
         </div>
+        {/* in basso a destra, appena sopra il pannello: satellite o planimetria, e sotto la Mappa con i filtri */}
         <div className="casa__tasti">
           <SceltaStileMappa />
           <a className="btn btn--icon" href={href('/mappa')} aria-label="Apri la mappa con i filtri" title="Mappa con i filtri"><SlidersHorizontal size={18} /></a>

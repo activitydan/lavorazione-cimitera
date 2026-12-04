@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CalendarClock, CalendarDays, ClipboardCheck, ClipboardList, CloudOff, FileText, LayoutDashboard, Lightbulb, Map as MapIcon, MapPinPlus, Repeat, ScrollText, Search, Settings, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react';
+import { CalendarClock, CalendarDays, ClipboardCheck, ClipboardList, CloudOff, FileText, LayoutDashboard, Lightbulb, MapPinPlus, Repeat, ScrollText, Search, Settings, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react';
 import { esci, setRete, setUi, useStore } from '../data/store';
 import { useUtente } from '../data/selectors';
 import type { Ruolo } from '../data/types';
@@ -38,7 +38,6 @@ export const VOCI_COMPUTER: VoceMenu[] = [
 // Sul telefono solo campo e consultazione, uguale per Operatore e Amministratore. La Dashboard è quella del computer, in colonna.
 export const VOCI_TELEFONO: VoceMenu[] = [
   { path: '/', label: 'Dashboard', icon: LayoutDashboard },
-  { path: '/mappa', label: 'Mappa', icon: MapIcon },
   { path: '/ricerca', label: 'Ricerca', icon: Search },
   { path: '/rilievo', label: 'Nuovo rilievo', icon: MapPinPlus },
   { path: '/manutenzioni', label: 'Manutenzioni', icon: Wrench, conteggio: 'manutenzioni' },
@@ -123,7 +122,7 @@ export function Sidebar() {
   const attivo = (v: VoceMenu) => {
     const p = v.path.split('?')[0];
     // la Mappa si apre dalla Dashboard: mentre si è lì resta accesa la voce Dashboard
-    if (p === '/') return rotta.path === '/' || (!telefono && !agenzia && rotta.path === '/mappa');
+    if (p === '/') return rotta.path === '/' || (!agenzia && rotta.path === '/mappa');
     // la scheda in vista estesa si apre da Ricerca; sul computer il Nuovo rilievo è lavoro di Censimento
     if (p === '/ricerca' && rotta.path.startsWith('/scheda')) return true;
     if (p === '/censimento' && !telefono && rotta.path === '/rilievo') return true;

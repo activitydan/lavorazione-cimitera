@@ -431,19 +431,20 @@ div.recenti__voce:hover { background: none; }
 .casa__mappa .cmap { position: absolute; inset: 0; min-height: 0; }
 /* gli ultimi 8 px della mappa stanno sotto gli angoli del pannello: la riga dei crediti sale di altrettanto */
 .casa__mappa .leaflet-bottom { bottom: 8px; }
-/* dei comandi della mappa resta solo "inquadra il cimitero": lo zoom si fa con le dita */
-.casa .map-ctrl { left: auto; top: auto; right: 12px; bottom: 20px; transform: translateY(calc(var(--foglio-basso) - var(--foglio-h))); transition: transform 0.25s ease, opacity 0.15s; }
-.casa .map-ctrl__btn:not(:last-child) { display: none; }
-.casa:has(.foglio--alto) .map-ctrl { opacity: 0; pointer-events: none; }
-.casa__tasti { position: absolute; z-index: 500; top: 64px; right: 12px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
-.casa__tasti .seg { padding: 3px; background: var(--surface); border-color: var(--border); box-shadow: var(--shadow-2); }
+/* i comandi della mappa stanno in basso a destra, appena sopra il pannello, e lo seguono quando sale:
+   satellite o planimetria uno sopra l'altro, e sotto il pulsante della Mappa con i filtri. Lo zoom si fa con le dita */
+.casa__tasti { position: absolute; z-index: 500; right: 12px; bottom: calc(var(--foglio-basso) + 20px); display: flex; flex-direction: column; align-items: flex-end; gap: 8px; transform: translateY(calc(var(--foglio-basso) - var(--foglio-h))); transition: transform 0.25s ease, opacity 0.15s, visibility 0s; }
+/* con il pannello aperto del tutto non servono: non devono prendere né il dito né la tastiera */
+.casa:has(.foglio--alto) .casa__tasti { opacity: 0; visibility: hidden; transition: transform 0.25s ease, opacity 0.15s, visibility 0s 0.15s; }
+.casa__tasti .seg { flex-direction: column; padding: 3px; background: var(--surface); border-color: var(--border); box-shadow: var(--shadow-2); }
+.casa__tasti .seg button { width: 32px; height: 32px; padding: 0; justify-content: center; }
 .casa__tasti .seg-label { display: none; }
 .casa__tasti .btn { width: 40px; height: 40px; border-color: var(--border); box-shadow: var(--shadow-2); }
 
 /* è sempre alto quanto da aperto: quello che non si vede sta sotto il bordo dello schermo. Si sposta, non cambia altezza.
    L'ombra è quella di --shadow-2, girata verso l'alto */
 .foglio { position: absolute; z-index: 600; left: 0; right: 0; bottom: 0; height: calc(100% - var(--foglio-sopra)); display: flex; flex-direction: column; background: var(--surface); border-top: 1px solid var(--border); border-radius: var(--radius) var(--radius) 0 0; box-shadow: 0 -6px 16px rgba(16, 24, 40, 0.12); transform: translateY(calc(100% - var(--foglio-h))); transition: transform 0.25s ease; will-change: transform; touch-action: none; }
-.casa--trascina .foglio, .casa--trascina .map-ctrl { transition: none; }
+.casa--trascina .foglio, .casa--trascina .casa__tasti { transition: none; }
 .foglio__maniglia { position: relative; flex: none; display: grid; place-items: center; height: 28px; border: none; background: none; cursor: grab; touch-action: none; border-radius: var(--radius) var(--radius) 0 0; }
 /* la zona che si prende con il dito è più alta della maniglia: sporge un po' sopra il pannello */
 .foglio__maniglia::after { content: ''; position: absolute; inset: -16px 0 0; }
