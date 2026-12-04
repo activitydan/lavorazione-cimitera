@@ -278,8 +278,6 @@
 .page--home .bento__map { height: auto; container-type: inline-size; }
 .page--home .bento__alert { height: auto; }
 /* barre di scorrimento invisibili finché non ci si passa sopra, come nel frame (lo spazio resta, niente salti) */
-.page--home .bento__alert .widget__body { scrollbar-color: transparent transparent; }
-.page--home .bento__alert .widget__body:hover { scrollbar-color: #c3ccd7 transparent; }
 .bento__map-seg .seg { padding: 3px 4px; background: rgba(255, 255, 255, 0.96); border: none; box-shadow: var(--shadow-1); }
 .bento__map-seg .seg button { height: 26px; }
 /* Satellite / Planimetria: le scritte restano finché la mappa è abbastanza larga */

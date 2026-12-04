@@ -1,17 +1,18 @@
-import { Fragment, useMemo } from 'react';
-import { ArrowRight, CalendarDays, ClipboardCheck, MapPinPlus, Maximize2, Search, Wrench } from 'lucide-react';
+import { Fragment, useMemo, useState } from 'react';
+import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, History, MapPinPlus, Maximize2, Search, Wrench } from 'lucide-react';
 import { CALENDARI } from '../components/Calendario';
 import { CemeteryMap } from '../components/map/CemeteryMap';
 import { SceltaStileMappa } from '../components/Topbar';
-import { Dot } from '../components/ui';
+import { Avatar, Dot } from '../components/ui';
 import { apriModale, resetFiltri, seleziona, setFiltri, setUi, useStore } from '../data/store';
 import { conta, labelLista, useCimitero, useDatiCimitero, useSchedeCimitero } from '../data/selectors';
 import { COLORI_OPERAZIONE, NOMI_OPERAZIONE } from '../data/pratiche';
 import { righeScadenzario, statoAvviso, ultimaLettera } from '../data/scadenze';
-import { aggiungiGiorni, nomeCompleto, numero, oggiISO, percentuale } from '../lib/format';
+import { adessoISO, aggiungiGiorni, dataBreve, nomeCompleto, numero, oggiISO, percentuale } from '../lib/format';
 import { useTelefono } from '../lib/schermo';
 import { href, vai } from '../router';
 import { statoEffettivo } from '../data/concessioni';
+import { attivitaRecenti, type Attivita } from '../data/attivita';
 import { indiceUtenze, statoUtenza } from '../data/utenze';
 
 function Widget({ titolo, icona, link, linkLabel = 'Apri', azione, children, className }: {
@@ -25,6 +26,63 @@ function Widget({ titolo, icona, link, linkLabel = 'Apri', azione, children, cla
         {azione}
       </div>
       <div className="widget__body">{children}</div>
+    </section>
+  );
+}
+
+const PER_VOLTA = 5;
+
+/** Le ultime cose fatte nell'app, cinque per volta: con le frecce si va a quelle di prima. */
+function AttivitaRecente() {
+  const db = useStore((st) => st.db);
+  const config = useStore((st) => st.config);
+  const cimitero = useCimitero();
+  const telefono = useTelefono();
+  const [pagina, setPagina] = useState(0);
+  const tutte = useMemo(() => (cimitero ? attivitaRecenti(db, config, cimitero.id, adessoISO()) : []), [db, config, cimitero]);
+  const pagine = Math.max(1, Math.ceil(tutte.length / PER_VOLTA));
+  const qui = Math.min(pagina, pagine - 1);
+  const voci = tutte.slice(qui * PER_VOLTA, (qui + 1) * PER_VOLTA);
+  const oggi = oggiISO();
+  const ieri = aggiungiGiorni(oggi, -1);
+  const quando = (d: string) => {
+    const giorno = d.slice(0, 10);
+    const ora = d.length > 10 ? ` ${d.slice(11, 16)}` : '';
+    return giorno === oggi ? `oggi${ora}` : giorno === ieri ? `ieri${ora}` : dataBreve(giorno);
+  };
+  const colore = (a: Attivita) => db.operatori.find((o) => o.id === a.operatoreId)?.colore ?? 'var(--border-strong)';
+  // sul telefono si apre la scheda; le pagine d'ufficio si aprono solo dal computer
+  const apri = (a: Attivita) => (!telefono && a.link ? () => vai(a.link!) : a.schedaId ? () => seleziona(a.schedaId!) : !telefono || a.link?.startsWith('/manutenzioni') ? (a.link ? () => vai(a.link!) : undefined) : undefined);
+  return (
+    <section className="card widget bento__recenti">
+      <div className="widget__head">
+        <h3><span className="widget__ico"><History size={16} /></span>Attività recente</h3>
+        {tutte.length > PER_VOLTA && (
+          <div className="row gap-4">
+            <span className="tiny muted mono">{qui * PER_VOLTA + 1}–{qui * PER_VOLTA + voci.length} di {tutte.length}</span>
+            <button className="btn btn--xs btn--icon" disabled={qui === 0} onClick={() => setPagina(qui - 1)} aria-label="Attività più recenti"><ChevronLeft size={14} /></button>
+            <button className="btn btn--xs btn--icon" disabled={qui >= pagine - 1} onClick={() => setPagina(qui + 1)} aria-label="Attività precedenti"><ChevronRight size={14} /></button>
+          </div>
+        )}
+      </div>
+      <div className="widget__body">
+        <div className="recenti">
+          {voci.length === 0 && <p className="small muted">Ancora nessuna attività.</p>}
+          {voci.map((a) => {
+            const fai = apri(a);
+            const dentro = (
+              <>
+                <Avatar nome={a.chi} colore={colore(a)} size="sm" />
+                <span className="grow">
+                  <b className="ellipsis">{a.titolo}</b>
+                  <span className="small muted ellipsis">{a.chi} · {quando(a.data)}</span>
+                </span>
+              </>
+            );
+            return fai ? <button key={a.id} className="alert-item recenti__voce" onClick={fai}>{dentro}</button> : <div key={a.id} className="alert-item recenti__voce">{dentro}</div>;
+          })}
+        </div>
+      </div>
     </section>
   );
 }
@@ -166,6 +224,7 @@ export function Dashboard() {
           </div>
         )}
 
+        <div className="bento__lato">
         <Widget titolo="Agenda di oggi" icona={<CalendarDays size={16} />} className="bento__alert"
           azione={telefono ? <button className="widget__link" onClick={() => setUi({ calendario: true })}>Calendario<ArrowRight size={14} /></button> : undefined}>
           <div className="alert-list">
@@ -185,6 +244,8 @@ export function Dashboard() {
             {telefono && agenda.length > 5 && <p className="small muted">E altre {agenda.length - 5}: le trovi nel calendario.</p>}
           </div>
         </Widget>
+        <AttivitaRecente />
+        </div>
 
         {/* il calendario grande, sotto tutta la mappa: tutto ciò che è in programma */}
         <section className="card segnali" aria-label="Cosa aspetta in ogni sezione">

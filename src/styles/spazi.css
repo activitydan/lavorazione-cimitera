@@ -397,3 +397,26 @@ button.widget__link:hover { text-decoration: underline; text-underline-offset: 2
 .mini-kpis a:not([href]):hover { background: var(--surface-2); }
 @media (max-width: 1100px) { .segnali { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 760px) { .segnali { grid-template-columns: minmax(0, 1fr); } }
+
+
+/* ---------- Dashboard, colonna di destra: Agenda di oggi sopra (si scorre), Attività recente sotto (cinque per volta) ---------- */
+.bento__lato { grid-column: span 4; display: flex; flex-direction: column; gap: 16px; min-width: 0; min-height: 0; }
+.bento__lato .bento__alert { flex: 1 1 0; min-height: 160px; height: auto; max-height: none; }
+.bento__lato .bento__alert .widget__body { overflow: auto; }
+/* su uno schermo basso le cinque righe non ci stanno tutte: il riquadro si scorre, l'agenda tiene la sua altezza minima */
+.bento__recenti { flex: 0 1 auto; min-height: 0; }
+.bento__recenti .widget__body { overflow: auto; padding-top: 4px; padding-bottom: 10px; }
+.recenti { display: flex; flex-direction: column; gap: 2px; }
+.recenti__voce { width: 100%; align-items: center; padding: 5px 6px; border: none; background: none; text-align: left; font: inherit; }
+button.recenti__voce { cursor: pointer; }
+div.recenti__voce:hover { background: none; }
+.recenti__voce .grow b, .recenti__voce .grow span { display: block; }
+@media (max-width: 1100px) {
+  .bento__lato { grid-column: span 12; }
+  .bento__lato .bento__alert { flex: none; max-height: 380px; }
+}
+@media (max-width: 760px) {
+  .bento__lato { gap: 12px; }
+  .bento__lato .bento__alert { max-height: none; min-height: 0; }
+  .bento__lato .bento__alert .widget__body, .bento__recenti .widget__body { overflow: visible; }
+}
