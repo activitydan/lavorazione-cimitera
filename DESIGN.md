@@ -348,7 +348,7 @@ Filtri che si accendono e si spengono.
 - **Menu laterale:** fondo `navy-900` in tinta unita. Voci alte 44 px, angolo 5 px, testo 14 px a peso 700 in azzurro chiaro; al passaggio un velo bianco al 6%; la voce attiva ha il fondo `blu` pieno e il testo bianco, senza alone.
 - **Linguette:** testo 13 px a peso 700, riga blu da 2 px sotto quella attiva.
 - **Telefono:** il menu si apre da sinistra con il pulsante in alto; le voci sono le stesse ma ridotte a quelle che servono sul campo.
-- **Pannello dal basso (solo Dashboard del telefono):** sta sopra la mappa a tutto schermo, bordo in alto da 1 px, angoli in alto da 7 px, ombra di `--shadow-2` girata verso l'alto perché galleggia sulla mappa. Tre altezze (156 px, 44% dello schermo, tutto meno 60 px); si sposta in 0,25 s. Dentro, le sezioni non hanno cornice: le separa una riga. I comandi sospesi sulla mappa sono bianchi con bordo e `--shadow-2`, alti 40 px.
+- **Pannello dal basso (solo Dashboard del telefono):** sta sopra la mappa a tutto schermo, bordo in alto da 1 px, angoli in alto da 7 px, ombra di `--shadow-2` girata verso l'alto perché galleggia sulla mappa. Tre altezze (156 px, 44% dello schermo, tutto meno 60 px), all'apertura la più bassa; si sposta in 0,25 s. Dentro, le sezioni non hanno cornice: le separa una riga. I comandi sospesi sulla mappa sono bianchi con bordo e `--shadow-2`, alti 40 px.
 
 ### Icone
 Le icone stanno da sole, senza riquadrino colorato dietro. Blu notte (`navy`) accanto a un titolo o a una scelta, `muted` dentro le righe, bianche sui pulsanti pieni. Stessa famiglia (Lucide), tratto uguale, 16 px nei riquadri e 18-20 px nelle finestre.

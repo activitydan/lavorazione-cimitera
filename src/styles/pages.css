@@ -295,5 +295,5 @@
 }
 /* su computer il menu è sempre aperto: il pulsante per aprirlo serve solo sul telefono */
 .topbar .hamburger { display: none; }
-@media (max-width: 760px) { .topbar .hamburger { display: inline-flex; } }
+@media (max-width: 760px) { .topbar .hamburger { display: inline-grid; } }
 

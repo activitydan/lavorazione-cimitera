@@ -171,7 +171,7 @@
   .sidebar.is-open .sidebar__foot .utente { flex: 1; }
   .sidebar.is-open .sidebar__foot .user-chip { width: 100%; padding: 0 8px 0 12px; justify-content: flex-start; }
   .sidebar-backdrop.is-open { display: block; position: fixed; inset: 0; background: rgba(10, 20, 35, 0.45); z-index: 25; }
-  .hamburger { display: inline-flex; }
+  .hamburger { display: inline-grid; }
   .topbar { padding: 0 12px; gap: 8px; }
   .page { padding: 16px 14px 40px; }
 }

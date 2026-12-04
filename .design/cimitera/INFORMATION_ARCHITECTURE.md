@@ -125,7 +125,7 @@ Indirizzi dopo il `#`. Tra parentesi chi può aprire la pagina, se non è di tut
 Chiesta da Dan il 4 dicembre 2026: l'impaginazione è quella delle app che mettono la mappa al centro (il riferimento è Life360). Colori e caratteri sono quelli di sempre.
 1. La mappa del cimitero a tutto schermo. Un tocco su una postazione apre la sua scheda.
 2. Sopra la mappa, sospesi: in alto menu, scelta del cimitero e campanella; a destra satellite o planimetria, la Mappa con i filtri e "inquadra il cimitero".
-3. Il pannello che sale dal basso, con tre altezze: chiuso (azioni rapide e conteggi per stato), a metà (si vede l'inizio di Agenda di oggi), aperto (tutto, e si scorre). Si trascina con il dito o si tocca la maniglia; da aperto si riabbassa anche tirando giù il contenuto quando è in cima.
+3. Il pannello che sale dal basso, con tre altezze: chiuso (azioni rapide e conteggi per stato), a metà (si vede l'inizio di Agenda di oggi), aperto (tutto, e si scorre). Quando la pagina si apre è chiuso: prima si vede la mappa. Si trascina con il dito o si tocca la maniglia; da aperto si riabbassa anche tirando giù il contenuto quando è in cima.
 4. Dentro il pannello, nell'ordine: azioni rapide, conteggi per stato, Agenda di oggi, Attività recente, pannello dei segnali.
 
 ### Ricerca

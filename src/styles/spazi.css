@@ -425,10 +425,12 @@ div.recenti__voce:hover { background: none; }
 /* ---------- Telefono, pagina principale: mappa a tutto schermo, comandi sospesi, pannello che sale dal basso ---------- */
 /* --foglio-h è quanto si vede del pannello: la scrive Foglio.tsx, e i comandi della mappa la seguono.
    --foglio-basso (chiuso) e --foglio-sopra (lo spazio che resta in alto da aperto) sono gli stessi numeri di Foglio.tsx */
-.casa { position: relative; height: 100%; overflow: hidden; isolation: isolate; --foglio-basso: 156px; --foglio-sopra: 60px; --foglio-h: 44dvh; }
+.casa { position: relative; height: 100%; overflow: hidden; isolation: isolate; --foglio-basso: 156px; --foglio-sopra: 60px; --foglio-h: var(--foglio-basso); }
 /* la mappa si ferma dove comincia il pannello chiuso: così il cimitero resta inquadrato nella parte che si vede */
 .casa__mappa { position: absolute; inset: 0 0 calc(var(--foglio-basso) - 8px) 0; }
 .casa__mappa .cmap { position: absolute; inset: 0; min-height: 0; }
+/* gli ultimi 8 px della mappa stanno sotto gli angoli del pannello: la riga dei crediti sale di altrettanto */
+.casa__mappa .leaflet-bottom { bottom: 8px; }
 /* dei comandi della mappa resta solo "inquadra il cimitero": lo zoom si fa con le dita */
 .casa .map-ctrl { left: auto; top: auto; right: 12px; bottom: 20px; transform: translateY(calc(var(--foglio-basso) - var(--foglio-h))); transition: transform 0.25s ease, opacity 0.15s; }
 .casa .map-ctrl__btn:not(:last-child) { display: none; }

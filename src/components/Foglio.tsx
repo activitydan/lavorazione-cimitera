@@ -23,7 +23,8 @@ interface Presa {
 }
 
 export function Foglio({ contenitore, etichetta, children }: { contenitore: RefObject<HTMLDivElement | null>; etichetta: string; children: ReactNode }) {
-  const [tacca, setTacca] = useState<Tacca>('medio');
+  // all'apertura è chiuso: prima si vede la mappa, il resto si tira su (lo ha chiesto Dan)
+  const [tacca, setTacca] = useState<Tacca>('basso');
   const foglio = useRef<HTMLDivElement>(null);
   const corpo = useRef<HTMLDivElement>(null);
   const taccaOra = useRef(tacca);
