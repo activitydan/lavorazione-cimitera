@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "dati-demo": "python scripts/genera-dati-demo.py",
+    "db:prova": "npm --prefix supabase/prove install --no-audit --no-fund --silent && node supabase/prove/prova.mjs",
     "copia-ocr": "node scripts/copia-ocr.mjs",
     "postinstall": "node scripts/copia-ocr.mjs"
   },
