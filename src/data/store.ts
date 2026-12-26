@@ -225,6 +225,7 @@ export function esci() {
 export function utenteCorrente(): string {
   const { sessione, db } = S();
   if (sessione?.ruolo === 'agenzia') return db.agenzie.find((a) => a.id === sessione.agenziaId)?.nome ?? 'Agenzia funebre';
+  if (sessione?.account) return sessione.account.nome;
   const op = sessione?.operatoreId ? db.operatori.find((o) => o.id === sessione.operatoreId) : undefined;
   return op?.nome ?? (sessione?.ruolo === 'operatore' ? 'Operatore' : UFFICIO);
 }

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { CalendarClock, CalendarDays, ClipboardCheck, ClipboardList, CloudOff, FileText, LayoutDashboard, Lightbulb, MapPinPlus, Repeat, ScrollText, Search, Settings, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react';
+import { CalendarClock, CalendarDays, ClipboardCheck, ClipboardList, CloudOff, FileText, LayoutDashboard, Lightbulb, LogOut, MapPinPlus, Repeat, ScrollText, Search, Settings, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react';
 import { esci, setRete, setUi, useStore } from '../data/store';
 import { useUtente } from '../data/selectors';
+import { esciAccount } from '../lib/account';
 import type { Ruolo } from '../data/types';
 import { useTelefono } from '../lib/schermo';
 import { href, useRotta } from '../router';
@@ -97,10 +98,17 @@ function RiquadroUtente({ chiudiMenu }: { chiudiMenu: () => void }) {
               <Switch small on={simula} onChange={(v) => setRete({ simulaSenzaRete: v })} label="Simula senza rete" />
             </label>
           )}
-          <button className="popover__item" role="menuitem" onClick={() => { setAperto(false); chiudiMenu(); esci(); }}>
-            <Repeat size={16} />
-            <span className="grow">Cambia ruolo</span>
-          </button>
+          {utente.conAccount ? (
+            <button className="popover__item" role="menuitem" onClick={() => { setAperto(false); chiudiMenu(); void esciAccount(); }}>
+              <LogOut size={16} />
+              <span className="grow">Esci</span>
+            </button>
+          ) : (
+            <button className="popover__item" role="menuitem" onClick={() => { setAperto(false); chiudiMenu(); esci(); }}>
+              <Repeat size={16} />
+              <span className="grow">Cambia ruolo</span>
+            </button>
+          )}
         </div>
       )}
     </div>

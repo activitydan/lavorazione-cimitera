@@ -688,4 +688,6 @@ export interface Sessione {
   operatoreId?: string;
   /** l'agenzia funebre entrata: vede solo le sue operazioni */
   agenziaId?: string;
+  /** chi è entrato con email e password: nome e ruolo arrivano dal database (tabella "utenti") */
+  account?: { id: string; nome: string; email: string; colore?: string | null };
 }

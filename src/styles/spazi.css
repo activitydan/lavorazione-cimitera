@@ -108,6 +108,8 @@
 .entra__voce > svg { color: var(--muted); flex: none; }
 .entra__ico { display: grid; place-items: center; flex: none; color: var(--navy); }
 .entra__nota { font-size: 12px; color: var(--muted); text-align: center; }
+.entra__account { padding-top: 16px; border-top: 1px solid var(--border); }
+.entra__modulo { display: flex; flex-direction: column; gap: 16px; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: #fff; }
 .entra__firma { font-size: 12px; color: var(--muted); }
 
 /* ---------- riquadro dell'utente in fondo al menu ---------- */

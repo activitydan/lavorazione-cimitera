@@ -1,16 +1,69 @@
-import { useState } from 'react';
-import { ArrowLeft, Building2, ChevronRight, ClipboardList, Search, ShieldCheck } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { ArrowLeft, Building2, ChevronRight, ClipboardList, LogIn, Search, ShieldCheck } from 'lucide-react';
+import { BACKEND_ATTIVO } from '../config/backend';
 import { UFFICIO } from '../config/defaults';
 import { entra, useStore } from '../data/store';
+import { accedi, type EsitoAccesso } from '../lib/account';
 import { vai } from '../router';
 import { FIRMA, Mark, Wordmark } from './Logo';
 
-/** Ingresso della demo: si sceglie il ruolo, senza password. Gli accessi veri arriveranno con il backend. */
+type Motivo = Extract<EsitoAccesso, { ok: false }>['motivo'];
+
+const ERRORI: Record<Motivo, string> = {
+  credenziali: 'Email o password non corrette. Controlla e riprova.',
+  email_non_confermata: 'L\'email di questo account non è ancora confermata. Apri il messaggio che hai ricevuto e conferma.',
+  non_abilitato: 'Questo account non è abilitato a CimiTera. Chiedi all\'amministratore di aggiungerti agli utenti.',
+  rete: 'Non riesco a collegarmi. Controlla la connessione e riprova.',
+};
+
+/** Accesso con email e password: chi può entrare e con quale ruolo lo dice il database. */
+function Accedi({ indietro }: { indietro: () => void }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [attesa, setAttesa] = useState(false);
+  const [errore, setErrore] = useState<Motivo | null>(null);
+
+  const invia = async (e: FormEvent) => {
+    e.preventDefault();
+    if (attesa) return;
+    setAttesa(true);
+    setErrore(null);
+    const esito = await accedi(email, password);
+    if (esito.ok) {
+      vai('/');
+      return;
+    }
+    setAttesa(false);
+    setErrore(esito.motivo);
+  };
+
+  return (
+    <>
+      <h1 className="entra__titolo">Accedi</h1>
+      <form className="entra__modulo" onSubmit={invia}>
+        <div className="field">
+          <label htmlFor="accedi-email">Email</label>
+          <input id="accedi-email" className="input" type="email" autoComplete="username" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="accedi-password">Password</label>
+          <input id="accedi-password" className="input" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+        </div>
+        {errore && <div className="callout callout--danger" role="alert">{ERRORI[errore]}</div>}
+        <button className="btn btn--primary btn--block" type="submit" disabled={attesa}>{attesa ? 'Accesso in corso…' : 'Accedi'}</button>
+      </form>
+      <p className="entra__nota">L'account te lo dà l'amministratore. Per ora, dopo l'accesso, i dati restano quelli dimostrativi.</p>
+      <button className="btn btn--ghost btn--sm" onClick={indietro}><ArrowLeft size={15} />Indietro</button>
+    </>
+  );
+}
+
+/** Ingresso: con il proprio account (email e password) oppure, nella versione dimostrativa, scegliendo un ruolo senza password. */
 export function EntraCome() {
   const operatori = useStore((s) => s.db.operatori);
   const agenzie = useStore((s) => s.db.agenzie).filter((a) => a.attiva && a.accesso);
   // null = scelta del ruolo; poi si sceglie chi si è
-  const [scegli, setScegli] = useState<'operatore' | 'agenzia' | null>(null);
+  const [scegli, setScegli] = useState<'operatore' | 'agenzia' | 'account' | null>(null);
   const scegliOperatore = scegli === 'operatore';
   const setScegliOperatore = (v: boolean) => setScegli(v ? 'operatore' : null);
   const attivi = operatori.filter((o) => o.attivo);
@@ -23,7 +76,9 @@ export function EntraCome() {
           <Mark size={64} />
           <Wordmark firma />
         </div>
-        {scegli === 'agenzia' ? (
+        {scegli === 'account' ? (
+          <Accedi indietro={() => setScegli(null)} />
+        ) : scegli === 'agenzia' ? (
           <>
             <h1 className="entra__titolo">Quale agenzia?</h1>
             <div className="entra__lista">
@@ -80,6 +135,11 @@ export function EntraCome() {
               </button>
             </div>
             <p className="entra__nota">Versione dimostrativa: si entra senza password e i dati sono inventati.</p>
+            {BACKEND_ATTIVO && (
+              <div className="entra__account">
+                <button className="btn btn--block" onClick={() => setScegli('account')}><LogIn size={16} />Accedi con email e password</button>
+              </div>
+            )}
           </>
         ) : (
           <>

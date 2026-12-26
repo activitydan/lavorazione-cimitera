@@ -10,6 +10,7 @@ import { Mark, Wordmark } from './components/Logo';
 import { GrigliaParete } from './components/parete/GrigliaParete';
 import { useUtente } from './data/selectors';
 import { setUi, useStore } from './data/store';
+import { verificaAccount } from './lib/account';
 import { seTelefono, useTelefono } from './lib/schermo';
 import { sostituisci, useRotta, vai } from './router';
 import { Dashboard } from './pages/Dashboard';
@@ -118,6 +119,9 @@ export function App() {
     // una pagina nuova si legge dall'inizio, non da dove era arrivata quella di prima
     document.querySelector('.content')?.scrollTo(0, 0);
   }, [r.path]);
+
+  // chi era entrato con un account: si chiede al database se l'accesso vale ancora
+  useEffect(() => { void verificaAccount(); }, []);
 
   if (!pronto || errore) return <Caricamento errore={errore} />;
 

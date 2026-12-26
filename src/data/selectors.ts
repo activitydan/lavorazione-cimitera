@@ -19,7 +19,8 @@ export function useUtente() {
     const ruolo = sessione?.ruolo ?? 'amministratore';
     const op = sessione?.operatoreId ? operatori.find((o) => o.id === sessione.operatoreId) : undefined;
     const ag = ruolo === 'agenzia' ? agenzie.find((a) => a.id === sessione?.agenziaId) : undefined;
-    const nome = ag?.nome ?? op?.nome ?? (ruolo === 'operatore' ? 'Operatore' : ruolo === 'agenzia' ? 'Agenzia funebre' : UFFICIO);
+    const account = sessione?.account;
+    const nome = account?.nome ?? ag?.nome ?? op?.nome ?? (ruolo === 'operatore' ? 'Operatore' : ruolo === 'agenzia' ? 'Agenzia funebre' : UFFICIO);
     return {
       ruolo,
       operatoreId: op?.id ?? null,
@@ -28,9 +29,11 @@ export function useUtente() {
       chi: op?.id ?? (ruolo === 'agenzia' ? `agenzia:${sessione?.agenziaId ?? ''}` : 'ufficio'),
       nome,
       etichettaRuolo: ruolo === 'amministratore' ? 'Amministratore' : ruolo === 'agenzia' ? 'Agenzia funebre' : 'Operatore',
-      colore: op?.colore ?? (ruolo === 'agenzia' ? '#4A822B' : '#0A2F55'),
+      colore: account?.colore ?? op?.colore ?? (ruolo === 'agenzia' ? '#4A822B' : '#0A2F55'),
       sigla: nome.replace(/^Agenzia Funebre\s+/i, '').split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase(),
       amministratore: ruolo === 'amministratore',
+      /** entrato con email e password, non dall'ingresso dimostrativo */
+      conAccount: Boolean(account),
     };
   }, [sessione, operatori, agenzie]);
 }
