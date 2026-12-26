@@ -4,9 +4,11 @@
 // - all'ingresso si legge tutto il censimento (funzione "leggi_censimento")
 // - ogni scheda, manutenzione o verifica creata o cambiata si salva da sola, una riga alla volta
 //   (funzioni "salva_scheda", "salva_manutenzione", "salva_verifica")
+// - le Impostazioni (campi e sezioni della scheda, categorie, motivi, viali) si salvano tutte insieme
+//   (funzione "salva_impostazioni"), prima delle righe: le righe ci si appoggiano
 // - foto e documenti vanno nell'archivio dei file e si scaricano solo quando servono
 //
-// Sono collegate le schede (con defunti, foto, documenti e storico), le manutenzioni e le verifiche.
+// Sono collegate le schede (con defunti, foto, documenti e storico), le manutenzioni, le verifiche e le Impostazioni.
 // Il resto si legge dal database ma non si può ancora cambiare: una modifica viene annullata, e l'app lo dice.
 //
 // L'ingresso dimostrativo non passa da qui: resta com'era, con i dati nel browser.
@@ -16,7 +18,7 @@ import { CONFIG_DEFAULT, FILTRI_VUOTI, REGOLE_DEFAULT } from '../config/defaults
 import { cliente } from '../lib/supabase';
 import { pacchettiCensimento, personeDimostrative } from './pacchetti';
 import { DB_VUOTO, VERSIONE_DATI, caricaDemo, codiceUnico, configFissa, leggiLocale, toast, useStore } from './store';
-import type { ConfigScheda, Database, Manutenzione, Scheda, Verifica } from './types';
+import type { ConfigScheda, Database, Manutenzione, Scheda, Struttura, Verifica, Viale } from './types';
 
 const S = () => useStore.getState();
 const setS = useStore.setState;
@@ -41,11 +43,16 @@ const NOME: Record<Parte, { la: string; alla: string; nuova: string; eliminare: 
   verifiche: { la: 'La verifica', alla: 'alla verifica', nuova: 'la verifica nuova', eliminare: 'eliminare verifiche' },
 };
 
+/** Le Impostazioni che si salvano nel database, tutte insieme: gli elenchi della scheda e i viali. */
+type Elenchi = Pick<ConfigScheda, 'sezioni' | 'campi' | 'categorieManutenzione' | 'motiviVerifica'>;
+type Impostazioni = Elenchi & { viali: Viale[] };
+const ELENCHI = ['sezioni', 'campi', 'categorieManutenzione', 'motiviVerifica'] as const;
+const elenchiDi = (c: Elenchi): Elenchi => ({ sezioni: c.sezioni, campi: c.campi, categorieManutenzione: c.categorieManutenzione, motiviVerifica: c.motiviVerifica });
+
 /** Le parti che si leggono dal database ma non si possono ancora cambiare, con il nome da dire a chi ci prova. */
 const NON_COLLEGATE: [keyof Database, string][] = [
   ['strutture', 'colombari e cappelle'],
   ['quadranti', 'quadranti'],
-  ['viali', 'viali'],
   ['aree', 'aree'],
   ['cimiteri', 'cimiteri'],
   ['operatori', 'utenti'],
@@ -69,6 +76,10 @@ const niente = (): NelDatabase => ({ schede: new Map(), manutenzioni: new Map(),
 let nelDatabase = niente();
 const righeDi = (db: Database, parte: Parte) => db[parte] as Riga[];
 const mappaDi = (parte: Parte) => nelDatabase[parte] as Map<string, Riga>;
+/** Le Impostazioni come stanno nel database, per quel che ne sa questa app. */
+let impNelDatabase: Impostazioni | null = null;
+/** Le strutture come stanno nel database: da qui non si cambiano, seguono solo il nome dei viali. */
+let struttureNelDatabase: Struttura[] = [];
 /** I file che il database ha già. */
 const fileCaricati = new Set<string>();
 /** Le foto già chieste all'archivio: non si chiedono due volte. */
@@ -115,6 +126,8 @@ function apri(c: Censimento) {
     manutenzioni: new Map(db.manutenzioni.map((x) => [x.id, x])),
     verifiche: new Map(db.verifiche.map((x) => [x.id, x])),
   };
+  impNelDatabase = { ...elenchiDi(config), viali: db.viali };
+  struttureNelDatabase = db.strutture;
   fileCaricati.clear();
   fotoChieste.clear();
   chiaviNuove.clear();
@@ -153,6 +166,8 @@ export async function tornaAiDatiLocali() {
   const locale = await leggiLocale();
   buono = null;
   nelDatabase = niente();
+  impNelDatabase = null;
+  struttureNelDatabase = [];
   fileCaricati.clear();
   fotoChieste.clear();
   chiaviNuove.clear();
@@ -195,8 +210,23 @@ function ascolta() {
 /** Il nome della parte non collegata che è stata toccata, se ce n'è una. */
 function nonCollegato(db: Database, config: ConfigScheda): string | null {
   if (!buono) return null;
-  for (const [chiave, nome] of NON_COLLEGATE) if (!uguali(db[chiave], buono.db[chiave])) return nome;
-  if (!uguali(config, buono.config)) return 'Impostazioni';
+  for (const [chiave, nome] of NON_COLLEGATE) {
+    if (db[chiave] === buono.db[chiave]) continue;
+    // le strutture seguono il nome dei viali: un viale rinominato non è una modifica alle strutture
+    const prima = chiave === 'strutture' ? conViali(buono.db.strutture, rinomine(buono.db.viali, db.viali)) : buono.db[chiave];
+    if (!uguali(db[chiave], prima)) return nome;
+  }
+  // dei viali, da Impostazioni, si cambia il nome: il tracciato e il cimitero no
+  if (db.viali !== buono.db.viali) {
+    const prima = new Map(buono.db.viali.map((v) => [v.id, v]));
+    const toccato = db.viali.some((v) => {
+      const p = prima.get(v.id);
+      return !!p && (p.cimiteroId !== v.cimiteroId || !uguali(p.tracciato, v.tracciato));
+    });
+    if (toccato) return 'tracciato dei viali';
+  }
+  // stati e tipologie sono fissi; il resto delle Impostazioni si salva
+  if (!uguali(config.stati, buono.config.stati) || !uguali(config.tipologie, buono.config.tipologie)) return 'stati e tipologie';
   for (const parte of PARTI) {
     if (db[parte] === buono.db[parte]) continue;
     const rimaste = new Set(righeDi(db, parte).map((r) => r.id));
@@ -235,6 +265,199 @@ function scriviDb(fn: (db: Database) => Database) {
     return { db: fn(s.db) };
   });
 }
+
+/** Come scriviDb, ma anche per le Impostazioni. */
+function scrivi(fn: (d: { db: Database; config: ConfigScheda }) => { db: Database; config: ConfigScheda }) {
+  setS((s) => {
+    if (buono) buono = fn(buono);
+    return fn({ db: s.db, config: s.config });
+  });
+}
+
+/** La lista con ogni riga passata da "fn"; se nessuna riga cambia, resta la lista di prima. */
+function conRighe<T>(righe: T[], fn: (r: T) => T): T[] {
+  let cambiata = false;
+  const fuori = righe.map((r) => {
+    const n = fn(r);
+    if (n !== r) cambiata = true;
+    return n;
+  });
+  return cambiata ? fuori : righe;
+}
+
+/** Un viale si riconosce dal codice dentro il suo cimitero. */
+const chiaveViale = (v: Viale) => `${v.cimiteroId}\n${v.id}`;
+
+/** I viali che hanno cambiato nome tra "prima" e "dopo": cimitero e nome di prima → nome di dopo. */
+function rinomine(prima: Viale[], dopo: Viale[]): Map<string, string> {
+  const nomi = new Map<string, string>();
+  if (prima === dopo) return nomi;
+  const ora = new Map(dopo.map((v) => [chiaveViale(v), v]));
+  for (const v of prima) {
+    const n = ora.get(chiaveViale(v));
+    if (n && n.nome !== v.nome) nomi.set(`${v.cimiteroId}\n${v.nome}`, n.nome);
+  }
+  return nomi;
+}
+
+/** Schede e strutture conoscono il viale per nome: qui lo aggiornano. */
+function conViali<T extends { cimiteroId: string; viale: string }>(righe: T[], nomi: Map<string, string>): T[] {
+  if (!nomi.size) return righe;
+  return conRighe(righe, (r) => {
+    const n = nomi.get(`${r.cimiteroId}\n${r.viale}`);
+    return n === undefined ? r : { ...r, viale: n };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Salvare le Impostazioni
+// ---------------------------------------------------------------------------
+
+/** I viali per quel che conta da Impostazioni: quali sono e come si chiamano, non in che ordine stanno. */
+const nomiViali = (viali: Viale[]) => viali.map((v) => `${chiaveViale(v)}\n${v.nome}`).sort();
+
+/** true se le Impostazioni dell'app sono diverse da quelle del database. */
+function impostazioniDaSalvare(): boolean {
+  if (!impNelDatabase) return false;
+  const { config, db } = S();
+  if (ELENCHI.some((k) => !uguali(config[k], impNelDatabase![k]))) return true;
+  return db.viali !== impNelDatabase.viali && !uguali(nomiViali(db.viali), nomiViali(impNelDatabase.viali));
+}
+
+/** Salva le Impostazioni, tutte insieme: il database le prende tutte o nessuna. */
+async function salvaImpostazioni(): Promise<'ok' | 'rete' | 'rifiutata'> {
+  const prima = impNelDatabase!;
+  const { config, db } = S();
+  const inviate: Impostazioni = { ...elenchiDi(config), viali: db.viali };
+  // si elimina solo ciò che questa app sapeva esserci e ora non ha più: le voci aggiunte da un collega restano
+  const tolti = Object.fromEntries(
+    ELENCHI.map((k) => {
+      const rimaste = new Set((inviate[k] as { id: string }[]).map((x) => x.id));
+      return [k, (prima[k] as { id: string }[]).map((x) => x.id).filter((id) => !rimaste.has(id))];
+    }),
+  ) as Record<keyof Impostazioni, string[]>;
+  const rimasti = new Set(inviate.viali.map(chiaveViale));
+  tolti.viali = prima.viali.filter((v) => !rimasti.has(chiaveViale(v))).map((v) => v.id);
+  let c: SupabaseClient;
+  try {
+    c = await cliente();
+  } catch {
+    return 'rete';
+  }
+  let risposta;
+  try {
+    // Dei viali parte il nome: il tracciato non si cambia da qui. Un viale nuovo parte senza codice,
+    // glielo dà il database: quello dell'app potrebbe esserci già in un altro cimitero.
+    const noti = new Set(prima.viali.map(chiaveViale));
+    const dati = { ...inviate, viali: inviate.viali.map((v) => (noti.has(chiaveViale(v)) ? { id: v.id, cimiteroId: v.cimiteroId, nome: v.nome } : { cimiteroId: v.cimiteroId, nome: v.nome })) };
+    risposta = await c.rpc('salva_impostazioni', { dati, tolti });
+  } catch {
+    return 'rete';
+  }
+  if (risposta.error || !risposta.data) {
+    if (diRete(risposta.status, risposta.error)) return 'rete';
+    rifiutaImpostazioni(inviate, risposta.error);
+    return 'rifiutata';
+  }
+  const salvate = risposta.data as { config: Elenchi; viali: Viale[] };
+  adottaImpostazioni(prima, inviate, tolti.campi, { ...elenchiDi(salvate.config), viali: salvate.viali });
+  return 'ok';
+}
+
+/** Le Impostazioni salvate prendono il posto di quelle dell'app, e le schede seguono ciò che il database ha cambiato da solo. */
+function adottaImpostazioni(prima: Impostazioni, inviate: Impostazioni, campiTolti: string[], salvate: Impostazioni) {
+  impNelDatabase = salvate;
+  // Nel database un viale rinominato cambia nome nelle sue schede, e un campo eliminato sparisce dalle schede:
+  // lo stesso vale per ciò che l'app sa del database, così quelle schede non risultano da salvare.
+  const nomi = rinomine(prima.viali, salvate.viali);
+  const spariti = campiTolti.filter((k) => !salvate.campi.some((x) => x.id === k));
+  const segue = (s: Scheda, nome: string | undefined): Scheda => {
+    const via = spariti.filter((k) => k in s.campi);
+    if (nome === undefined && !via.length) return s;
+    const n = { ...s, viale: nome ?? s.viale };
+    if (via.length) n.campi = Object.fromEntries(Object.entries(s.campi).filter(([k]) => !via.includes(k)));
+    return n;
+  };
+  const struttureErano = nomi.size ? new Map(struttureNelDatabase.map((x) => [x.id, x])) : null;
+  struttureNelDatabase = conViali(struttureNelDatabase, nomi);
+  const comErano = nomi.size || spariti.length ? new Map(nelDatabase.schede) : null;
+  if (comErano) {
+    for (const [id, d] of comErano) {
+      const n = segue(d, nomi.get(`${d.cimiteroId}\n${d.viale}`));
+      if (n !== d) nelDatabase.schede.set(id, n);
+    }
+  }
+  // Sullo schermo le schede hanno già il nome nuovo (lo mette la pagina Impostazioni); se una ha ancora quello
+  // che aveva nel database, lo segue qui. Mai due volte: un viale può prendere il nome lasciato da un altro.
+  const sulloSchermo = (s: Scheda): Scheda => {
+    const d = comErano?.get(s.id);
+    return segue(s, d && d.viale === s.viale ? nomi.get(`${s.cimiteroId}\n${s.viale}`) : undefined);
+  };
+  const strutturaSulloSchermo = (x: Struttura): Struttura => {
+    const d = struttureErano?.get(x.id);
+    const nome = d && d.viale === x.viale ? nomi.get(`${x.cimiteroId}\n${x.viale}`) : undefined;
+    return nome === undefined ? x : { ...x, viale: nome };
+  };
+  // un viale nuovo prende il codice che gli ha dato il database
+  const noti = new Set(prima.viali.map(chiaveViale));
+  const codici = new Map<string, string>();
+  for (const v of inviate.viali) {
+    if (noti.has(chiaveViale(v))) continue;
+    const nato = salvate.viali.find((x) => x.cimiteroId === v.cimiteroId && x.nome === v.nome.trim() && !inviate.viali.some((i) => chiaveViale(i) === chiaveViale(x)));
+    if (nato) codici.set(chiaveViale(v), nato.id);
+  }
+  const conCodice = (v: Viale): Viale => {
+    const id = codici.get(chiaveViale(v));
+    return id === undefined ? v : { ...v, id };
+  };
+  // se intanto le Impostazioni sono state cambiate ancora, restano quelle dell'app: si salvano al prossimo giro
+  const ferme = ELENCHI.every((k) => S().config[k] === inviate[k]) && S().db.viali === inviate.viali;
+  scrivi(({ db, config }) => ({
+    db: {
+      ...db,
+      viali: ferme ? salvate.viali : conRighe(db.viali, conCodice),
+      schede: comErano ? conRighe(db.schede, sulloSchermo) : db.schede,
+      strutture: struttureErano ? conRighe(db.strutture, strutturaSulloSchermo) : db.strutture,
+    },
+    config: ferme ? { ...config, ...elenchiDi(salvate) } : config,
+  }));
+}
+
+/** Il database non ha accettato le Impostazioni: tornano com'erano, e con loro ciò che nelle schede le aveva seguite. */
+function rifiutaImpostazioni(inviate: Impostazioni, errore: { code?: string; message?: string } | null) {
+  const prima = impNelDatabase!;
+  const indietro = rinomine(inviate.viali, prima.viali);
+  const tornano = prima.campi.map((x) => x.id).filter((k) => !inviate.campi.some((x) => x.id === k));
+  const rimetti = (s: Scheda): Scheda => {
+    const d = nelDatabase.schede.get(s.id);
+    // torna indietro solo il nome che la scheda non ha nel database
+    const nome = !d || d.viale !== s.viale ? indietro.get(`${s.cimiteroId}\n${s.viale}`) : undefined;
+    const mancano = d ? tornano.filter((k) => k in d.campi && !(k in s.campi)) : [];
+    if (nome === undefined && !mancano.length) return s;
+    const n = { ...s, viale: nome ?? s.viale };
+    // i valori tornano al loro posto, nell'ordine che hanno nel database
+    if (d && mancano.length) {
+      n.campi = { ...Object.fromEntries(Object.keys(d.campi).filter((k) => k in s.campi || mancano.includes(k)).map((k) => [k, k in s.campi ? s.campi[k] : d.campi[k]])), ...s.campi };
+    }
+    return n;
+  };
+  scrivi(({ db, config }) => ({
+    db: { ...db, viali: prima.viali, schede: conRighe(db.schede, rimetti), strutture: struttureNelDatabase },
+    config: { ...config, ...elenchiDi(prima) },
+  }));
+  // a chi lavora si dice cosa è successo; il motivo tecnico resta nella console, per chi deve capire perché
+  console.warn(`Impostazioni non accettate dal database: ${errore?.message ?? 'nessuna risposta'}`);
+  const cosa =
+    errore?.code === '23503' ? 'Una voce ancora in uso non si può eliminare, si può archiviare: le Impostazioni sono tornate com\'erano'
+    : errore?.code === '23505' ? 'Due voci hanno lo stesso nome: le Impostazioni sono tornate com\'erano'
+    : errore?.code === '42501' ? 'Le Impostazioni le cambia solo l\'amministratore: sono tornate com\'erano'
+    : 'Il database non ha accettato le Impostazioni: sono tornate com\'erano';
+  toast(cosa, 'errore');
+}
+
+// ---------------------------------------------------------------------------
+// Salvare le righe
+// ---------------------------------------------------------------------------
 
 /** Le righe di una parte che l'app ha diverse da come stanno nel database. */
 function diverse(parte: Parte): Riga[] {
@@ -313,16 +536,18 @@ async function salvaTutto() {
   try {
     for (;;) {
       if (S().fonte !== 'database') return;
-      const { quante, fare } = prossima(tronche);
+      // prima le Impostazioni: le righe ci si appoggiano (un viale rinominato, una categoria nuova)
+      const impostazioni = impostazioniDaSalvare();
+      const { quante, fare } = impostazioni ? { quante: Math.max(1, S().remoto.daSalvare), fare: null } : prossima(tronche);
       setS((s) => (s.remoto.daSalvare === quante && !s.remoto.senzaRete ? s : { remoto: { ...s.remoto, daSalvare: quante, senzaRete: false } }));
-      if (!fare) return;
+      if (!impostazioni && !fare) return;
       giri += 1;
       if (giri > 2000) {
         // non deve succedere: meglio fermarsi che chiamare il database all'infinito
         console.warn('Salvataggio fermato: troppe richieste di fila');
         return;
       }
-      if ((await salvaUna(fare, tronche)) === 'rete') {
+      if ((fare ? await salvaUna(fare, tronche) : await salvaImpostazioni()) === 'rete') {
         senzaRete = true;
         break;
       }
@@ -341,7 +566,7 @@ async function salvaTutto() {
 export async function modificheInSospeso(): Promise<boolean> {
   if (S().fonte !== 'database') return false;
   await salvaTutto();
-  return PARTI.some((parte) => diverse(parte).length > 0);
+  return impostazioniDaSalvare() || PARTI.some((parte) => diverse(parte).length > 0);
 }
 
 /** Un errore di rete (si riprova) oppure un rifiuto del database (si dice a chi lavora)? */

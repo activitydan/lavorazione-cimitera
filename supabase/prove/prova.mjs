@@ -13,6 +13,7 @@
 //
 // 7. controlla come l'app legge e salva una scheda, e l'archivio di foto e documenti
 // 8. controlla come l'app salva manutenzioni e verifiche
+// 9. controlla come l'app salva le Impostazioni (campi, elenchi e viali)
 //
 // I pacchetti dell'importazione li prepara lo stesso file che usa l'app (src/data/pacchetti.ts).
 
@@ -642,6 +643,119 @@ try {
   await come(null);
   await rifiuta('salvare una manutenzione senza login', 'permission denied', () => salvaMan(risolta));
   await rifiuta('salvare una verifica senza login', 'permission denied', () => salvaVer(completata));
+
+  console.log('\nCome l\'app salva le Impostazioni');
+  const salvaImp = (dati, tolti = {}) => chiama('select salva_impostazioni($1, $2) as r', [dati, tolti]);
+  // gli elenchi come li tiene l'app: i quattro delle Impostazioni più i viali
+  const piatta = (r) => ({ ...r.config, viali: r.viali });
+  const leggiImp = async () => piatta(await chiama('select leggi_censimento() as r'));
+  const perId = (lista) => Object.fromEntries(lista.map((x) => [x.id, x]));
+  const schedaDiProva = async () => (await chiama('select leggi_censimento() as r')).schede.find((x) => x.id === creata.id);
+  await come(anna);
+  const censPrima = await chiama('select leggi_censimento() as r');
+  // un primo salvataggio mette in fila i numeri d'ordine (i controlli di prima hanno lasciato due campi allo stesso posto): gli elenchi non cambiano
+  const impPrima = piatta(await salvaImp(piatta(censPrima)));
+  assert.deepEqual(impPrima, piatta(censPrima));
+  const righeImp = await righeNelRegistro(anna);
+  assert.deepEqual(piatta(await salvaImp(impPrima)), impPrima);
+  assert.equal(await righeNelRegistro(anna), righeImp);
+  ok('salvare le Impostazioni senza cambiare niente restituisce gli stessi elenchi e non scrive nel registro');
+
+  // l'amministratore aggiunge una voce per elenco, sposta un campo e rinomina un viale
+  const campoNuovo = {
+    id: 'prova_campo', label: 'Campo di prova', tipo: 'select', sezione: 'prova_sez', opzioni: [{ id: 'a', label: 'A', colore: '#2F6FB3' }],
+    inFiltri: true, inTabella: false, inExport: true, inPopup: false, inApp: true,
+  };
+  const vialeVecchio = impPrima.viali.find((v) => v.cimiteroId === 'ragusa-centro' && v.nome === vialeVero);
+  const sulViale = (c) => (r) => r.cimiteroId === 'ragusa-centro' && r.viale === c;
+  const schedeSulViale = censPrima.schede.filter(sulViale(vialeVero)).length;
+  const struttureSulViale = censPrima.strutture.filter(sulViale(vialeVero)).length;
+  assert.ok(schedeSulViale > 0 && struttureSulViale > 0);
+  const vialeNuovo = { id: 'v-prova', cimiteroId: 'ragusa-centro', nome: 'Viale di Prova' };
+  const cambiate = {
+    sezioni: [...impPrima.sezioni, { id: 'prova_sez', label: 'Sezione di prova' }],
+    campi: [...impPrima.campi.slice(1), impPrima.campi[0], campoNuovo],
+    categorieManutenzione: [...impPrima.categorieManutenzione, { id: 'prova_cat', label: 'Categoria di prova', colore: '#79AA4F' }],
+    motiviVerifica: [{ id: 'prova_mot', label: 'Motivo di prova' }, ...impPrima.motiviVerifica],
+    viali: [...impPrima.viali.map((v) => (v.id === vialeVecchio.id ? { ...v, nome: 'Viale Rinominato' } : v)), vialeNuovo],
+  };
+  const impDopo = piatta(await salvaImp(cambiate));
+  assert.deepEqual({ ...impDopo, viali: perId(impDopo.viali) }, { ...cambiate, viali: perId([...cambiate.viali.slice(0, -1), { ...vialeNuovo, tracciato: [] }]) });
+  assert.deepEqual(await leggiImp(), impDopo);
+  ok('una voce nuova per elenco, un campo spostato e un viale rinominato: riletti dal database sono come li ha mandati l\'app');
+  const censDopo = await chiama('select leggi_censimento() as r');
+  assert.deepEqual(
+    [censDopo.schede.filter(sulViale('Viale Rinominato')).length, censDopo.schede.filter(sulViale(vialeVero)).length,
+      censDopo.strutture.filter(sulViale('Viale Rinominato')).length, censDopo.strutture.filter(sulViale(vialeVero)).length],
+    [schedeSulViale, 0, struttureSulViale, 0]);
+  assert.deepEqual(perId(impDopo.viali)[vialeVecchio.id].tracciato, vialeVecchio.tracciato);
+  ok(`il viale rinominato cambia nome da solo nelle ${schedeSulViale} schede e nelle ${struttureSulViale} strutture che ci stanno; il tracciato resta`);
+  const delViale = (await voci(anna, 'viali', vialeVecchio.id)).at(-1);
+  assert.deepEqual([delViale.operazione, delViale.utente, delViale.prima, delViale.dopo], ['modifica', 'Anna Amministratrice', { nome: vialeVero }, { nome: 'Viale Rinominato' }]);
+  const delCampo = (await voci(anna, 'campi_scheda', 'prova_campo')).at(-1);
+  assert.deepEqual([delCampo.operazione, delCampo.utente], ['inserimento', 'Anna Amministratrice']);
+  ok('ogni voce cambiata è nel registro con il nome dell\'amministratore');
+
+  // un operatore usa il campo nuovo su una scheda; le Impostazioni non le tocca
+  await come(omar);
+  const conValore = await salva({ ...(await schedaDiProva()), campi: { ...(await schedaDiProva()).campi, prova_campo: 'a' } });
+  assert.equal(conValore.campi.prova_campo, 'a');
+  await rifiuta('operatore: cambiare le Impostazioni', 'solo l\'amministratore', () => salvaImp(impPrima));
+  await come(ester);
+  await rifiuta('cambiare le Impostazioni con un account non abilitato', 'solo l\'amministratore', () => salvaImp(impPrima));
+  await come(null);
+  await rifiuta('cambiare le Impostazioni senza login', 'permission denied', () => salvaImp(impPrima));
+
+  // un amministratore che ha ancora gli elenchi vecchi salva: le voci aggiunte dal collega restano
+  await come(anna);
+  const daVecchi = piatta(await salvaImp(impPrima));
+  assert.ok(daVecchi.campi.some((c) => c.id === 'prova_campo') && daVecchi.sezioni.some((z) => z.id === 'prova_sez'));
+  assert.ok(daVecchi.categorieManutenzione.some((g) => g.id === 'prova_cat') && daVecchi.motiviVerifica.some((g) => g.id === 'prova_mot'));
+  assert.ok(perId(daVecchi.viali)['v-prova']);
+  assert.equal(perId(daVecchi.viali)[vialeVecchio.id].nome, vialeVero);
+  assert.equal((await schedaDiProva()).campi.prova_campo, 'a');
+  ok('chi salva con gli elenchi vecchi non elimina le voci aggiunte da un collega: si toglie solo ciò che si chiede di togliere');
+
+  // quello che è usato non si elimina, e un salvataggio rifiutato non lascia niente a metà
+  const senza = (chiave, id) => ({ ...daVecchi, [chiave]: daVecchi[chiave].filter((x) => x.id !== id) });
+  await rifiuta('eliminare una categoria usata da una manutenzione', 'manutenzioni_categoria_fkey', () => salvaImp(senza('categorieManutenzione', 'pulizia'), { categorieManutenzione: ['pulizia'] }));
+  await rifiuta('eliminare un motivo usato da una verifica', 'verifiche_motivo_fkey', () => salvaImp(senza('motiviVerifica', 'dati_incompleti'), { motiviVerifica: ['dati_incompleti'] }));
+  await rifiuta('eliminare un viale dove ci sono delle schede', 'viale_id_fkey', () => salvaImp(senza('viali', vialeVecchio.id), { viali: [vialeVecchio.id] }));
+  await rifiuta('eliminare una sezione che ha ancora dei campi', 'campi_scheda_sezione_id_fkey', () => salvaImp(senza('sezioni', impPrima.campi[0].sezione), { sezioni: [impPrima.campi[0].sezione] }));
+  await rifiuta('un campo con un codice scritto male', 'campi_scheda_id_check', () => salvaImp({ ...daVecchi, campi: [...daVecchi.campi, { ...campoNuovo, id: 'Campo Sbagliato' }] }));
+  await rifiuta('due viali con lo stesso nome nello stesso cimitero', 'viali_cimitero_id_nome_key',
+    () => salvaImp({ ...daVecchi, viali: [...daVecchi.viali, { id: 'v-doppio', cimiteroId: 'ragusa-centro', nome: vialeVero }] }));
+  await rifiuta('un viale mandato con il codice di un viale di un altro cimitero', 'non cambia cimitero',
+    () => salvaImp({ ...daVecchi, viali: [...daVecchi.viali.filter((v) => v.id !== vialeVecchio.id), { id: vialeVecchio.id, cimiteroId: 'ragusa-ibla', nome: 'Viale Altrove' }] }));
+  await rifiuta('le Impostazioni senza uno degli elenchi', 'Impostazioni incomplete', () => salvaImp({ ...daVecchi, viali: undefined }));
+  // un rifiuto arrivato a metà (la categoria nuova è scritta prima del viale doppio) non lascia niente
+  await rifiuta('un salvataggio con una voce buona e una sbagliata', 'viali_cimitero_id_nome_key', () => salvaImp({
+    ...daVecchi,
+    categorieManutenzione: [...daVecchi.categorieManutenzione, { id: 'a_meta', label: 'A metà' }],
+    viali: [...daVecchi.viali, { id: 'v-doppio', cimiteroId: 'ragusa-centro', nome: vialeVero }],
+  }));
+  assert.deepEqual(await leggiImp(), daVecchi);
+  ok('dopo i rifiuti gli elenchi sono rimasti com\'erano: tutto insieme o niente');
+
+  // un viale nuovo arriva senza codice: glielo dà il database; lo stesso nome in un altro cimitero va bene
+  const conNuovo = piatta(await salvaImp({ ...daVecchi, viali: [...daVecchi.viali, { cimiteroId: 'ragusa-ibla', nome: `  ${vialeVero}  ` }] }));
+  const natiOra = conNuovo.viali.filter((v) => !daVecchi.viali.some((x) => x.id === v.id));
+  assert.equal(natiOra.length, 1);
+  assert.deepEqual([natiOra[0].cimiteroId, natiOra[0].nome, natiOra[0].tracciato], ['ragusa-ibla', vialeVero, []]);
+  assert.match(natiOra[0].id, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(piatta(await salvaImp(daVecchi, { viali: [natiOra[0].id] })), daVecchi);
+  ok('un viale nuovo mandato senza codice lo riceve dal database; tolto, gli elenchi tornano com\'erano');
+
+  // eliminare davvero: il campo sparisce anche dalla scheda che lo usava, e si torna agli elenchi di partenza
+  const pulite = piatta(await salvaImp(impPrima, { campi: ['prova_campo', 'mai_esistito'], sezioni: ['prova_sez'], categorieManutenzione: ['prova_cat'], motiviVerifica: ['prova_mot'], viali: ['v-prova'] }));
+  assert.deepEqual(pulite, impPrima);
+  const senzaValore = await schedaDiProva();
+  assert.ok(!('prova_campo' in senzaValore.campi));
+  assert.deepEqual(senzaValore.campi, senzaDoc.campi);
+  const dellaScheda2 = (await voci(anna, 'schede', creata.id)).at(-1);
+  assert.deepEqual([dellaScheda2.operazione, dellaScheda2.utente], ['modifica', 'Anna Amministratrice']);
+  assert.deepEqual(await leggiImp(), impPrima);
+  ok('eliminare un campo lo toglie anche dalla scheda che lo usava (e resta scritto nel registro); gli elenchi tornano quelli di partenza');
 
   // si rimette a posto: i defunti di prova se ne vanno con un salvataggio
   await come(omar);
