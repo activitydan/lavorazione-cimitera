@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { FileText, Trash2, Upload } from 'lucide-react';
+import { scaricaFile } from '../../data/remoto';
 import { aggiornaScheda, aggiungiDocumento, eliminaDocumento, toast, useStore } from '../../data/store';
 import type { DocumentoScheda, Scheda } from '../../data/types';
 import { data, dataBreve, nomeCompleto } from '../../lib/format';
@@ -24,6 +25,7 @@ function leggiFile(f: File): Promise<string> {
 /** Documenti della scheda: certificati, autorizzazioni e tutto ciò che riguarda il defunto. Si caricano anche dal telefono. */
 export function Documenti({ s }: { s: Scheda }) {
   const archivio = useStore((st) => st.foto);
+  const fonte = useStore((st) => st.fonte);
   const input = useRef<HTMLInputElement>(null);
   const [bozza, setBozza] = useState<{ nome: string; dataUrl: string; mime: string; dimensione: number } | null>(null);
   const [categoria, setCategoria] = useState(CATEGORIE_DOCUMENTO[0]);
@@ -48,8 +50,9 @@ export function Documenti({ s }: { s: Scheda }) {
   };
   const apri = async (d: DocumentoScheda) => {
     if (d.fileId === 'demo') return pdfDocumentoDemo(d, s.id);
-    const url = archivio[d.fileId];
-    if (!url) return toast('Il file non è su questo dispositivo', 'errore');
+    // con l'account il file sta nel database: si scarica quando lo si apre
+    const url = archivio[d.fileId] ?? (await scaricaFile(d.fileId));
+    if (!url) return toast(fonte === 'database' ? 'Non riesco a scaricare il file: riprova' : 'Il file non è su questo dispositivo', 'errore');
     const blob = await (await fetch(url)).blob();
     const u = URL.createObjectURL(blob);
     const a = document.createElement('a');

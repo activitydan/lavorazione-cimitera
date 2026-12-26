@@ -91,7 +91,7 @@ function RiquadroUtente({ chiudiMenu }: { chiudiMenu: () => void }) {
             <b>{utente.nome}</b>
             <span className="small muted">{utente.etichettaRuolo}</span>
           </div>
-          {utente.ruolo !== 'agenzia' && (
+          {utente.ruolo !== 'agenzia' && !utente.conAccount && (
             <label className="popover__item" style={{ cursor: 'pointer' }}>
               <CloudOff size={16} />
               <span className="grow">Simula senza rete</span>

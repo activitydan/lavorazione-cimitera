@@ -1,3 +1,4 @@
+import { chiediFoto } from '../data/remoto';
 import type { Scheda } from '../data/types';
 
 // Foto delle schede: quella caricata dall'operatore oppure un segnaposto neutro.
@@ -20,6 +21,8 @@ export function segnapostoImmagine(testo = 'Immagine'): string {
 }
 
 export function fotoUrl(s: Scheda, foto: Record<string, string>): string {
+  // con l'account la foto sta nel database: se qui non c'è ancora la si chiede, e intanto si vede il segnaposto
+  if (s.fotoId && !foto[s.fotoId]) chiediFoto(s.fotoId);
   return (s.fotoId && foto[s.fotoId]) || segnapostoImmagine();
 }
 

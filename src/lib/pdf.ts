@@ -7,6 +7,7 @@ import { indiceSchede } from '../data/store';
 import type { AvvisoPagamento, Concessione, ConfigScheda, Database, Pratica, Scheda } from '../data/types';
 import { markDataUrl } from './brand';
 import { adessoISO, data, decedutoDa, eta, nomeCompleto, oggiISO, dataOra } from './format';
+import { scaricaFile } from '../data/remoto';
 import { fotoUrl, rasterizza } from './photo';
 
 export interface ContestoPdf {
@@ -115,7 +116,9 @@ class Impaginatore {
 async function paginaScheda(doc: jsPDF, s: Scheda, ctx: ContestoPdf) {
   const { config, db } = ctx;
   const cim = db.cimiteri.find((c) => c.id === s.cimiteroId);
-  const [foto, lg] = await Promise.all([rasterizza(fotoUrl(s, ctx.foto), 800, 600), logo()]);
+  // con l'account la foto sta nel database: se qui non c'è ancora, la si scarica prima di stampare
+  const urlFoto = (s.fotoId ? (ctx.foto[s.fotoId] ?? (await scaricaFile(s.fotoId))) : null) ?? fotoUrl(s, ctx.foto);
+  const [foto, lg] = await Promise.all([rasterizza(urlFoto, 800, 600), logo()]);
 
   const intestazione = () => {
     doc.setFillColor(...NAVY);

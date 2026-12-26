@@ -4,14 +4,16 @@
 //
 // 1. crea un PostgreSQL in memoria, ci mette quello che Supabase ha già di suo (supabase-finto.sql)
 //    e ci applica i file di supabase/migrations
-// 2. ci carica i dati dimostrativi del censimento (public/demo/salmup-demo.json)
-// 3. li rilegge, li rimette nella forma che usa l'app e controlla che siano uguali
+// 2. ci carica i dati dimostrativi del censimento (public/demo/salmup-demo.json) con la stessa funzione
+//    che usa l'app, da amministratore che ha fatto il login
+// 3. li rilegge con la funzione che usa l'app e controlla che tornino uguali
 // 4. controlla le regole: codici automatici, valori non ammessi, registro che non si tocca
 // 5. controlla gli accessi: chi non ha fatto il login, chi non è abilitato, operatore, amministratore
 // 6. controlla il registro automatico: ogni modifica lascia la sua riga, a nome di chi l'ha fatta
 //
-// Le due funzioni "carica" e "rileggi" dicono come ogni dato dell'app diventa una riga
-// del database e ritorno: sono la traccia per collegare l'app.
+// 7. controlla come l'app legge e salva una scheda, e l'archivio di foto e documenti
+//
+// I pacchetti dell'importazione li prepara lo stesso file che usa l'app (src/data/pacchetti.ts).
 
 import { PGlite } from '@electric-sql/pglite';
 import assert from 'node:assert/strict';
@@ -24,6 +26,7 @@ const radice = join(qui, '..', '..');
 const cartellaMigrazioni = join(qui, '..', 'migrations');
 
 const { CONFIG_DEFAULT } = await import(pathToFileURL(join(radice, 'src', 'config', 'defaults.ts')).href);
+const { pacchettiCensimento, personeDimostrative } = await import(pathToFileURL(join(radice, 'src', 'data', 'pacchetti.ts')).href);
 const demo = JSON.parse(readFileSync(join(radice, 'public', 'demo', 'salmup-demo.json'), 'utf8'));
 
 const UFFICIO = 'Ufficio Cimiteri';
@@ -86,217 +89,46 @@ async function rifiuta(testo, regola, azione) {
 }
 
 // ---------------------------------------------------------------------------
-// Dall'app al database
+// Chi sta facendo la richiesta
 // ---------------------------------------------------------------------------
 
-async function carica(db) {
-  const utenti = new Map(); // id dell'app ('op-1', 'ufficio') -> id del database
-  const perNome = new Map();
+// Un account come lo crea Supabase (qui senza password: la prova non ne ha bisogno).
+const account = async (email, confermato = true) =>
+  (await db.query('insert into auth.users (email, email_confirmed_at) values ($1, $2) returning id', [email, confermato ? new Date().toISOString() : null])).rows[0].id;
+// Le richieste arrivano come: undefined = il database stesso, null = senza login, un id = quell'account.
+async function come(id) {
+  await db.exec('reset role');
+  await db.query("select set_config('request.jwt.claims', $1, false)", [id ? JSON.stringify({ sub: id, role: 'authenticated' }) : '']);
+  if (id !== undefined) await db.exec(id === null ? 'set role anon' : 'set role authenticated');
+}
+/** Chiama una funzione del database e ne restituisce il risultato (la colonna "r"). */
+const chiama = async (sql, parametri = []) => (await db.query(sql, parametri)).rows[0].r;
 
+// ---------------------------------------------------------------------------
+// Dall'app al database e ritorno, con le funzioni che chiama l'app
+// ---------------------------------------------------------------------------
+
+/** I dati dimostrativi entrano come li manda l'app: un amministratore che ha fatto il login, un pacchetto alla volta. */
+async function carica() {
   const ufficio = (await inserisci(db, 'utenti', { nome: UFFICIO, ruolo: 'amministratore', email: 'ufficio@esempio.it' })).rows[0];
-  utenti.set('ufficio', ufficio.id);
-  perNome.set(UFFICIO, ufficio.id);
-  for (const o of demo.operatori) {
-    const r = (await inserisci(db, 'utenti', {
-      nome: o.nome, ruolo: o.ruolo.toLowerCase(), email: o.email, telefono: o.telefono, colore: o.colore, attivo: o.attivo,
-    })).rows[0];
-    utenti.set(o.id, r.id);
-    perNome.set(o.nome, r.id);
-  }
-
-  for (const c of demo.cimiteri) {
-    await inserisci(db, 'cimiteri', {
-      id: c.id, nome: c.nome, breve: c.breve, codice: c.codice, comune: c.comune, perimetro: c.perimetro,
-      centro_lat: c.centro[0], centro_lng: c.centro[1], zoom: c.zoom,
-      partenza_lat: c.puntoPartenza[0], partenza_lng: c.puntoPartenza[1], fonte_geometria: c.fonteGeometria,
-      censimento_stato: c.censimento.stato, censimento_inizio: c.censimento.inizio ?? null,
-    });
-  }
-  for (const q of demo.quadranti) {
-    await inserisci(db, 'quadranti', {
-      id: q.id, cimitero_id: q.cimiteroId, codice: q.codice, nome: q.nome, colore: q.colore, poligono: q.poligono,
-      operatore_id: q.operatoreId ? utenti.get(q.operatoreId) : null, stato: q.stato, stima_manufatti: q.stimaManufatti,
-    });
-  }
-  const viali = new Map(); // "cimitero|nome" -> id
-  for (const v of demo.viali) {
-    await inserisci(db, 'viali', { id: v.id, cimitero_id: v.cimiteroId, nome: v.nome, tracciato: v.tracciato });
-    viali.set(`${v.cimiteroId}|${v.nome}`, v.id);
-  }
-  for (const a of demo.aree) {
-    await inserisci(db, 'aree', { id: a.id, cimitero_id: a.cimiteroId, nome: a.nome, tipo: a.tipo, poligono: a.poligono });
-  }
-
-  // Scheda Pro
-  for (const [i, s] of CONFIG_DEFAULT.sezioni.entries()) await inserisci(db, 'sezioni_scheda', { id: s.id, nome: s.label, ordine: i });
-  for (const [i, c] of CONFIG_DEFAULT.campi.entries()) {
-    await inserisci(db, 'campi_scheda', {
-      id: c.id, nome: c.label, tipo: c.tipo, sezione_id: c.sezione, opzioni: c.opzioni ?? null, obbligatorio: c.obbligatorio ?? false,
-      in_filtri: c.inFiltri, in_tabella: c.inTabella, in_export: c.inExport, in_popup: c.inPopup, in_app: c.inApp,
-      applica_a: c.applicaA ?? null, archiviato: c.archiviato ?? false, aiuto: c.aiuto ?? null, unita: c.unita ?? null, icona: c.icona ?? null, ordine: i,
-    });
-  }
-  for (const [i, c] of CONFIG_DEFAULT.categorieManutenzione.entries()) {
-    await inserisci(db, 'categorie_manutenzione', { id: c.id, nome: c.label, colore: c.colore ?? null, archiviata: c.archiviata ?? false, ordine: i });
-  }
-  for (const [i, m] of CONFIG_DEFAULT.motiviVerifica.entries()) {
-    await inserisci(db, 'motivi_verifica', { id: m.id, nome: m.label, colore: m.colore ?? null, archiviata: m.archiviata ?? false, ordine: i });
-  }
-
-  /** I file dei dati dimostrativi non esistono: resta solo la riga, con un percorso che comincia per "demo/". */
-  const fileDemo = async (tx, percorso, mime, dimensione, da, il) =>
-    (await inserisci(tx, 'file_caricati', { percorso: `demo/${percorso}`, mime, dimensione, caricato_da: da ?? null, ...(il ? { caricato_il: ora(il) } : {}) })).rows[0].id;
-
-  // strutture e schede insieme: il legame tra una struttura e la sua scheda si controlla alla fine
-  await db.transaction(async (tx) => {
-    for (const s of demo.strutture) {
-      await inserisci(tx, 'strutture', {
-        id: s.id, cimitero_id: s.cimiteroId, tipo: s.tipo, nome: s.nome, scheda_id: s.schedaId, lat: s.lat, lng: s.lng, angolo: s.angolo,
-        lunghezza_m: s.lunghezzaM, larghezza_m: s.larghezzaM, impronta: s.impronta, facce: s.facce,
-        viale_id: viali.get(`${s.cimiteroId}|${s.viale}`), quadrante_id: s.quadranteId,
-      });
-    }
-    for (const s of demo.schede) {
-      const p = s.posizione;
-      await inserisci(tx, 'schede', {
-        id: s.id, cimitero_id: s.cimiteroId, tipologia: s.tipologia, stato: s.stato, lat: s.lat, lng: s.lng,
-        viale_id: s.viale ? viali.get(`${s.cimiteroId}|${s.viale}`) ?? null : null, quadrante_id: s.quadranteId ?? null,
-        area: s.area ?? null, numero_posto: s.numeroPosto ?? null, nome_manufatto: s.nomeManufatto ?? null,
-        posto_struttura_id: p?.strutturaId ?? null, posto_faccia: p?.faccia ?? null, posto_fila: p?.fila ?? null,
-        posto_colonna: p?.colonna ?? null, posto_spazi: p?.spazi ?? null,
-        campi: s.campi ?? {}, note: s.note ?? null, epigrafe: s.epigrafe ?? null, visibile_pubblico: s.visibilePubblico ?? true,
-        lampada_accesa: s.lampadaAccesa ?? null, lampada_vista_il: s.lampadaVistaIl ?? null,
-        rilevato_da: utenti.get(s.rilevatoDa) ?? null, rilevato_il: ora(s.rilevatoIl), aggiornato_il: ora(s.aggiornatoIl),
-      });
-      for (const [i, d] of (s.defunti ?? []).entries()) {
-        await inserisci(tx, 'defunti', {
-          scheda_id: s.id, ordine: i, nome: d.nome, cognome: d.cognome, sesso: d.sesso ?? null,
-          data_nascita: d.dataNascita ?? null, data_morte: d.dataMorte ?? null,
-          provvisorio_dal: d.provvisorio?.dal ?? null, provvisorio_fino: d.provvisorio?.fino ?? null,
-        });
-      }
-      for (const d of s.documenti ?? []) {
-        const file = await fileDemo(tx, d.id, d.mime, d.dimensione, perNome.get(d.caricatoDa), d.caricatoIl);
-        await inserisci(tx, 'documenti_scheda', { id: d.id, scheda_id: s.id, nome: d.nome, categoria: d.categoria, defunto: d.defunto ?? null, file_id: file });
-      }
-      for (const e of s.storico ?? []) {
-        await inserisci(tx, 'storico_schede', { scheda_id: s.id, data: ora(e.data), utente_id: perNome.get(e.utente) ?? null, utente: e.utente, azione: e.azione });
-      }
-    }
-    for (const m of demo.manutenzioni) {
-      await inserisci(tx, 'manutenzioni', {
-        id: m.id, cimitero_id: m.cimiteroId, scheda_id: m.schedaId || null, luogo: m.luogo ?? null, categoria: m.categoria,
-        priorita: m.priorita, stato: m.stato, descrizione: m.descrizione, segnalata_da: utenti.get(m.segnalataDa) ?? null,
-        segnalata_il: m.segnalataIl, data_programmata: m.dataProgrammata ?? null, risolta_il: m.risoltaIl ?? null,
-        note_risoluzione: m.noteRisoluzione ?? null,
-        foto_risoluzione_id: m.fotoRisoluzione === 'demo' ? await fileDemo(tx, `${m.id}-risolta.jpg`, 'image/jpeg', 0) : null,
-        annullata_il: m.annullataIl ?? null, motivo_annullamento: m.motivoAnnullamento ?? null,
-      });
-      for (const o of m.operatoriIds ?? []) await inserisci(tx, 'manutenzioni_operatori', { manutenzione_id: m.id, utente_id: utenti.get(o) });
-    }
-    for (const v of demo.verifiche) {
-      await inserisci(tx, 'verifiche', {
-        id: v.id, scheda_id: v.schedaId, operatore_id: utenti.get(v.operatoreId), motivo: v.motivo, assegnata_il: v.assegnataIl, scadenza: v.scadenza,
-        stato: v.stato, completata_il: v.completataIl ?? null, esito: v.esito ?? null, note_esito: v.noteEsito ?? null, note: v.note ?? null,
-      });
-    }
-  });
-
-  return { utenti };
+  const accountUfficio = await account('ufficio@esempio.it');
+  const pacchetti = pacchettiCensimento({ ...demo, operatori: personeDimostrative(demo.operatori) }, CONFIG_DEFAULT);
+  await come(accountUfficio);
+  const fatti = [];
+  for (const p of pacchetti) fatti.push(await chiama('select importa_censimento($1) as r', [p]));
+  // gli stessi pacchetti una seconda volta: se la rete cade a metà si deve poter riprovare
+  const rifatti = [];
+  for (const p of pacchetti) rifatti.push(await chiama('select importa_censimento($1) as r', [p]));
+  await come(undefined);
+  return { ufficio, accountUfficio, pacchetti: pacchetti.length, fatti, rifatti };
 }
 
-// ---------------------------------------------------------------------------
-// Dal database all'app
-// ---------------------------------------------------------------------------
-
-async function rileggi(db, utenti) {
-  const idApp = new Map([...utenti].map(([app, uuid]) => [uuid, app]));
-  const righe = async (sql) => (await db.query(sql)).rows;
-
-  const operatori = (await righe("select * from utenti where ruolo = 'operatore' order by creato_il, nome")).map((u) => ({
-    id: idApp.get(u.id), nome: u.nome, ruolo: 'Operatore', telefono: u.telefono, email: u.email, colore: u.colore, attivo: u.attivo,
-  }));
-  const cimiteri = (await righe('select *, censimento_inizio::text as inizio from cimiteri')).map((c) => ({
-    id: c.id, nome: c.nome, breve: c.breve, codice: c.codice, comune: c.comune, perimetro: c.perimetro,
-    centro: [c.centro_lat, c.centro_lng], zoom: c.zoom, puntoPartenza: [c.partenza_lat, c.partenza_lng], fonteGeometria: c.fonte_geometria,
-    censimento: { inizio: c.inizio, stato: c.censimento_stato },
-  }));
-  const quadranti = (await righe('select * from quadranti')).map((q) => ({
-    id: q.id, cimiteroId: q.cimitero_id, codice: q.codice, nome: q.nome, colore: q.colore, poligono: q.poligono,
-    operatoreId: q.operatore_id ? idApp.get(q.operatore_id) : null, stato: q.stato, stimaManufatti: q.stima_manufatti,
-  }));
-  const righeViali = await righe('select * from viali');
-  const nomeViale = new Map(righeViali.map((v) => [v.id, v.nome]));
-  const viali = righeViali.map((v) => ({ id: v.id, cimiteroId: v.cimitero_id, nome: v.nome, tracciato: v.tracciato }));
-  const aree = (await righe('select * from aree')).map((a) => ({ id: a.id, cimiteroId: a.cimitero_id, nome: a.nome, tipo: a.tipo, poligono: a.poligono }));
-
-  const righeStrutture = await righe('select * from strutture');
-  const strutturaDellaScheda = new Map(righeStrutture.map((s) => [s.scheda_id, s.id]));
-  const strutture = righeStrutture.map((s) => ({
-    id: s.id, cimiteroId: s.cimitero_id, tipo: s.tipo, nome: s.nome, schedaId: s.scheda_id, lat: s.lat, lng: s.lng, angolo: s.angolo,
-    lunghezzaM: s.lunghezza_m, larghezzaM: s.larghezza_m, impronta: s.impronta, facce: s.facce, viale: nomeViale.get(s.viale_id), quadranteId: s.quadrante_id,
-  }));
-
-  const raggruppa = (lista) => {
-    const m = new Map();
-    for (const x of lista) m.set(x.scheda_id, [...(m.get(x.scheda_id) ?? []), x]);
-    return m;
-  };
-  const defunti = raggruppa(await righe(
-    'select scheda_id, nome, cognome, sesso, data_nascita::text as nascita, data_morte::text as morte, provvisorio_dal::text as dal, provvisorio_fino::text as fino from defunti order by scheda_id, ordine',
-  ));
-  const documenti = raggruppa(await righe(
-    `select d.*, f.percorso, f.mime, f.dimensione, ${oraLocale('f.caricato_il')} as caricato_il, u.nome as caricato_da
-     from documenti_scheda d join file_caricati f on f.id = d.file_id left join utenti u on u.id = f.caricato_da order by d.id`,
-  ));
-  const storico = raggruppa(await righe(`select scheda_id, ${oraLocale('data')} as data, utente, azione from storico_schede order by id`));
-
-  const schede = (await righe(
-    `select *, lampada_vista_il::text as lampada_vista, ${oraLocale('rilevato_il')} as rilevato, ${oraLocale('aggiornato_il')} as aggiornato from schede`,
-  )).map((s) => ({
-    id: s.id, cimiteroId: s.cimitero_id, tipologia: s.tipologia, stato: s.stato, lat: s.lat, lng: s.lng,
-    viale: s.viale_id ? nomeViale.get(s.viale_id) : '', quadranteId: s.quadrante_id,
-    defunti: (defunti.get(s.id) ?? []).map((d) => ({
-      nome: d.nome, cognome: d.cognome, sesso: d.sesso, dataNascita: d.nascita, dataMorte: d.morte,
-      provvisorio: d.dal ? { dal: d.dal, fino: d.fino } : null,
-    })),
-    campi: s.campi, rilevatoDa: idApp.get(s.rilevato_da), rilevatoIl: s.rilevato, aggiornatoIl: s.aggiornato,
-    note: s.note, area: s.area, numeroPosto: s.numero_posto, nomeManufatto: s.nome_manufatto,
-    strutturaId: strutturaDellaScheda.get(s.id) ?? null,
-    posizione: s.posto_struttura_id
-      ? { strutturaId: s.posto_struttura_id, faccia: s.posto_faccia, fila: s.posto_fila, colonna: s.posto_colonna, spazi: s.posto_spazi }
-      : null,
-    visibilePubblico: s.visibile_pubblico ? null : false,
-    lampadaAccesa: s.lampada_accesa, lampadaVistaIl: s.lampada_vista, epigrafe: s.epigrafe,
-    documenti: documenti.has(s.id)
-      ? documenti.get(s.id).map((d) => ({
-          id: d.id, nome: d.nome, categoria: d.categoria, defunto: d.defunto, fileId: d.percorso.startsWith('demo/') ? 'demo' : d.file_id,
-          mime: d.mime, dimensione: Number(d.dimensione), caricatoIl: d.caricato_il, caricatoDa: d.caricato_da,
-        }))
-      : null,
-    storico: storico.has(s.id) ? storico.get(s.id).map((e) => ({ data: e.data, utente: e.utente, azione: e.azione })) : null,
-  }));
-
-  const assegnati = new Map();
-  for (const r of await righe('select * from manutenzioni_operatori')) {
-    assegnati.set(r.manutenzione_id, [...(assegnati.get(r.manutenzione_id) ?? []), idApp.get(r.utente_id)].sort());
-  }
-  const manutenzioni = (await righe(
-    `select m.*, m.segnalata_il::text as segnalata, m.data_programmata::text as programmata, m.risolta_il::text as risolta, m.annullata_il::text as annullata, f.percorso as foto_risoluzione
-     from manutenzioni m left join file_caricati f on f.id = m.foto_risoluzione_id`,
-  )).map((m) => ({
-    id: m.id, schedaId: m.scheda_id ?? '', luogo: m.luogo, cimiteroId: m.cimitero_id, categoria: m.categoria, priorita: m.priorita, stato: m.stato,
-    descrizione: m.descrizione, segnalataDa: idApp.get(m.segnalata_da), segnalataIl: m.segnalata, operatoriIds: assegnati.get(m.id) ?? null,
-    dataProgrammata: m.programmata, risoltaIl: m.risolta, noteRisoluzione: m.note_risoluzione,
-    fotoRisoluzione: m.foto_risoluzione ? (m.foto_risoluzione.startsWith('demo/') ? 'demo' : m.foto_risoluzione_id) : null,
-    annullataIl: m.annullata, motivoAnnullamento: m.motivo_annullamento,
-  }));
-  const verifiche = (await righe('select *, assegnata_il::text as assegnata, scadenza::text as scade, completata_il::text as completata from verifiche')).map((v) => ({
-    id: v.id, schedaId: v.scheda_id, operatoreId: idApp.get(v.operatore_id), motivo: v.motivo, assegnataIl: v.assegnata, scadenza: v.scade,
-    stato: v.stato, completataIl: v.completata, esito: v.esito, noteEsito: v.note_esito, note: v.note,
-  }));
-
-  return { operatori, cimiteri, quadranti, viali, aree, strutture, schede, manutenzioni, verifiche };
+/** Il censimento come lo riceve l'app di chi ha fatto il login. */
+async function rileggi(chi) {
+  await come(chi);
+  const censimento = await chiama('select leggi_censimento() as r');
+  await come(undefined);
+  return censimento;
 }
 
 // ---------------------------------------------------------------------------
@@ -320,7 +152,7 @@ ok('tutte le tabelle nascono chiuse (row level security accesa)');
 const registroAllaPartenza = (await db.query('select operazione, utente from registro_modifiche')).rows;
 
 console.log('\nDati dimostrativi');
-const { utenti } = await carica(db);
+const caricati = await carica();
 const conta = async (t) => (await db.query(`select count(*)::int as n from ${t}`)).rows[0].n;
 const schedeNelRegistro = await conta("registro_modifiche where tabella = 'schede' and operazione = 'inserimento'");
 const defuntiNelRegistro = await conta("registro_modifiche where tabella = 'defunti' and operazione = 'inserimento'");
@@ -329,21 +161,45 @@ const tuttiDocumenti = demo.schede.reduce((n, s) => n + (s.documenti?.length ?? 
 assert.equal(await conta('schede'), demo.schede.length);
 assert.equal(await conta('defunti'), tuttiDefunti);
 assert.equal(await conta('documenti_scheda'), tuttiDocumenti);
-ok(`caricati: ${demo.schede.length} schede, ${tuttiDefunti} defunti, ${tuttiDocumenti} documenti, ${demo.strutture.length} strutture, ${demo.manutenzioni.length} manutenzioni, ${demo.verifiche.length} verifiche`);
+ok(`caricati in ${caricati.pacchetti} pacchetti, come li manda l'app: ${demo.schede.length} schede, ${tuttiDefunti} defunti, ${tuttiDocumenti} documenti, ${demo.strutture.length} strutture, ${demo.manutenzioni.length} manutenzioni, ${demo.verifiche.length} verifiche`);
+assert.equal(caricati.fatti.reduce((n, f) => n + f.schede, 0), demo.schede.length);
+assert.ok(caricati.rifatti.every((f) => Object.values(f).every((n) => n === 0)), 'Un pacchetto rimandato ha scritto qualcosa');
+ok('rimandare gli stessi pacchetti non cambia niente');
 
-const letto = await rileggi(db, utenti);
+const letto = await rileggi(caricati.accountUfficio);
+// Nel database le persone hanno un altro id: quelle dei dati dimostrativi si riconoscono dall'email.
+const utenti = new Map([['ufficio', caricati.ufficio.id]]);
+for (const o of letto.operatori) {
+  const m = /^(.+)@demo\.invalid$/.exec(o.email);
+  if (m) utenti.set(m[1], o.id);
+}
+const idApp = new Map([...utenti].map(([app, id]) => [id, app]));
+const nellApp = (id) => idApp.get(id) ?? id;
+const tradotto = {
+  ...letto,
+  operatori: letto.operatori.filter((o) => o.email.endsWith('@demo.invalid')).map((o) => ({ ...o, id: nellApp(o.id), email: demo.operatori.find((x) => x.id === nellApp(o.id)).email })),
+  quadranti: letto.quadranti.map((q) => ({ ...q, operatoreId: q.operatoreId ? nellApp(q.operatoreId) : null })),
+  schede: letto.schede.map((s) => ({ ...s, rilevatoDa: nellApp(s.rilevatoDa) })),
+  manutenzioni: letto.manutenzioni.map((m) => ({ ...m, segnalataDa: nellApp(m.segnalataDa), ...(m.operatoriIds ? { operatoriIds: m.operatoriIds.map(nellApp).sort() } : {}) })),
+  verifiche: letto.verifiche.map((v) => ({ ...v, operatoreId: nellApp(v.operatoreId) })),
+};
 const atteso = {
   ...demo,
   // l'ordine degli operatori assegnati non conta
   manutenzioni: demo.manutenzioni.map((m) => (m.operatoriIds ? { ...m, operatoriIds: [...m.operatoriIds].sort() } : m)),
+  // i documenti dimostrativi risultano caricati da chi ha fatto l'importazione
+  schede: demo.schede.map((s) => (s.documenti ? { ...s, documenti: s.documenti.map((d) => ({ ...d, caricatoDa: UFFICIO })) } : s)),
 };
 for (const nome of ['operatori', 'cimiteri', 'quadranti', 'viali', 'aree', 'strutture', 'schede', 'manutenzioni', 'verifiche']) {
-  const a = perId(pulisci(letto[nome]));
+  const a = perId(pulisci(tradotto[nome]));
   const b = perId(pulisci(atteso[nome]));
   assert.equal(a.size, b.size, `${nome}: numero diverso`);
   for (const [id, voluto] of b) assert.deepStrictEqual(a.get(id), voluto, `${nome} ${id}: tornato diverso`);
   ok(`${nome}: ${b.size} su ${b.size} tornano uguali`);
 }
+const proAttesa = { sezioni: CONFIG_DEFAULT.sezioni, campi: CONFIG_DEFAULT.campi, categorieManutenzione: CONFIG_DEFAULT.categorieManutenzione, motiviVerifica: CONFIG_DEFAULT.motiviVerifica };
+assert.deepStrictEqual(pulisci(letto.config), pulisci(proAttesa));
+ok(`Impostazioni della scheda: ${proAttesa.campi.length} campi, ${proAttesa.categorieManutenzione.length} categorie e ${proAttesa.motiviVerifica.length} motivi tornano uguali`);
 
 console.log('\nCodici automatici');
 const ultimo = (prefisso) => Math.max(0, ...ordinati(demo.schede.concat(demo.manutenzioni, demo.verifiche)).filter((x) => x.id.startsWith(prefisso)).map((x) => Number(x.id.slice(prefisso.length))));
@@ -414,15 +270,6 @@ await rifiuta('cancellare una riga del registro', 'Il registro delle modifiche n
 await rifiuta('svuotare il registro', 'Il registro delle modifiche non si cambia', () => db.query('truncate registro_modifiche'));
 
 console.log('\nAccessi');
-// Un account come lo crea Supabase (qui senza password: la prova non ne ha bisogno).
-const account = async (email, confermato = true) =>
-  (await db.query('insert into auth.users (email, email_confirmed_at) values ($1, $2) returning id', [email, confermato ? new Date().toISOString() : null])).rows[0].id;
-// Da qui in poi le richieste arrivano come: undefined = il database stesso, null = senza login, un id = quell'account.
-async function come(id) {
-  await db.exec('reset role');
-  await db.query("select set_config('request.jwt.claims', $1, false)", [id ? JSON.stringify({ sub: id, role: 'authenticated' }) : '']);
-  if (id !== undefined) await db.exec(id === null ? 'set role anon' : 'set role authenticated');
-}
 const vede = async (t) => (await db.query(`select count(*)::int as n from ${t}`)).rows[0].n;
 const collegato = async (email) => (await db.query('select account_id from utenti where email = $1', [email])).rows[0].account_id;
 
@@ -431,6 +278,8 @@ try {
   await inserisci(db, 'utenti', { nome: 'Anna Amministratrice', email: 'anna@esempio.it', ruolo: 'amministratore' });
   const anna = await account('ANNA@esempio.it');
   assert.equal(await collegato('anna@esempio.it'), anna);
+  // chi ha importato i dati esce di scena: da qui l'unica amministratrice che può entrare è Anna
+  await db.query("update utenti set attivo = false where email = 'ufficio@esempio.it'");
   // l'account c'è già, poi l'amministratore scrive la persona
   const omar = await account('omar@esempio.it');
   await inserisci(db, 'utenti', { nome: 'Omar Operatore', email: 'omar@esempio.it' });
@@ -571,6 +420,138 @@ try {
   });
   ok('una tabella svuotata in un colpo lascia comunque la sua traccia');
   await rifiuta('cambiare una riga scritta dal database', 'Il registro delle modifiche non si cambia', () => db.query("update registro_modifiche set utente = 'Nessuno' where tabella = 'schede' and riga = $1", [seguita.id]));
+
+  console.log('\nCome l\'app legge e salva');
+  await come(undefined);
+  const idOmar = (await db.query("select id from utenti where email = 'omar@esempio.it'")).rows[0].id;
+  const schedePrima = await conta('schede');
+  const vialeVero = demo.viali.find((v) => v.cimiteroId === 'ragusa-centro').nome;
+  const quadranteVero = demo.quadranti.find((q) => q.cimiteroId === 'ragusa-centro').id;
+  const salva = (dati, nuova = false, chiave = null) => chiama('select salva_scheda($1, $2, $3) as r', [dati, nuova, chiave]);
+  // una scheda come la manda l'app appena creata: codice provvisorio, firma e nome scritti dall'app
+  const dallApp = {
+    id: 'CIM-RAG-999999', cimiteroId: 'ragusa-centro', tipologia: 'loculo', stato: 'occupato', lat: 36.9341, lng: 14.7182,
+    viale: vialeVero, quadranteId: quadranteVero, campi: { materiale: 'marmo' }, note: 'Scritta dall\'app',
+    rilevatoDa: 'op-1', rilevatoIl: '2026-12-26T10:15', aggiornatoIl: '2026-12-26T10:15', fotoId: 'F-locale-1',
+    defunti: [
+      { nome: 'Maria', cognome: 'Rossi', sesso: 'F', dataNascita: '1931-02-03', dataMorte: '2019-11-20' },
+      { nome: 'Carlo', cognome: 'Rossi', sesso: 'M', dataMorte: '2021-01-09', provvisorio: { dal: '2021-01-10', fino: '2023-01-10' } },
+    ],
+    storico: [{ data: '2026-12-26T10:15', utente: 'Un altro nome', azione: 'Scheda creata' }],
+  };
+  await come(omar);
+  const righePrima = await righeNelRegistro(omar);
+  const creata = await salva(dallApp, true);
+  assert.match(creata.id, /^CIM-RAG-\d{6}$/);
+  assert.notEqual(creata.id, dallApp.id);
+  assert.equal(creata.rilevatoDa, idOmar);
+  assert.equal(creata.viale, vialeVero);
+  assert.deepEqual(creata.defunti, dallApp.defunti);
+  assert.deepEqual(creata.storico, [{ data: '2026-12-26T10:15', utente: 'Omar Operatore', azione: 'Scheda creata' }]);
+  assert.equal(creata.fotoId, undefined);
+  assert.equal(creata.rilevatoIl, '2026-12-26T10:15');
+  assert.equal(await righeNelRegistro(omar), righePrima + 3);
+  ok(`una scheda nuova riceve il codice dal database (${creata.id}, non quello provvisorio dell'app), la firma e il nome di chi ha fatto il login`);
+
+  // la rete cade dopo che la scheda è arrivata: l'app non lo sa e la rimanda come nuova, con la stessa chiave
+  const chiaveApp = '11111111-2222-4333-8444-555555555555';
+  const primaVolta = await salva({ ...dallApp, defunti: [], note: 'Mandata due volte' }, true, chiaveApp);
+  const secondaVolta = await salva({ ...dallApp, defunti: [], note: 'Mandata due volte' }, true, chiaveApp);
+  assert.equal(secondaVolta.id, primaVolta.id);
+  assert.equal(await vede('schede'), schedePrima + 2);
+  assert.equal(await righeNelRegistro(omar), righePrima + 4);
+  ok(`una scheda nuova mandata due volte (rete caduta a metà) resta una sola: ${primaVolta.id}`);
+
+  // salvarla di nuovo uguale: niente nel registro, niente doppioni
+  const uguale = await salva(creata);
+  assert.deepEqual({ ...uguale, aggiornatoIl: 0 }, { ...creata, aggiornatoIl: 0 });
+  assert.equal(await righeNelRegistro(omar), righePrima + 4);
+  ok('salvarla di nuovo senza cambiare niente non scrive righe nel registro e non crea doppioni');
+
+  // una modifica vera: stato, un defunto corretto, uno tolto, una voce di storico in più
+  const modificata = await salva({
+    ...creata, stato: 'da_verificare',
+    defunti: [{ ...creata.defunti[0], nome: 'Maria Concetta' }],
+    storico: [...creata.storico, { data: '2026-12-26T11:00', utente: 'x', azione: 'Stato cambiato' }],
+  });
+  assert.equal(modificata.stato, 'da_verificare');
+  assert.deepEqual(modificata.defunti.map((d) => d.nome), ['Maria Concetta']);
+  assert.deepEqual(modificata.storico.map((e) => [e.utente, e.azione]), [['Omar Operatore', 'Scheda creata'], ['Omar Operatore', 'Stato cambiato']]);
+  const cambioScheda = (await voci(omar, 'schede', creata.id)).at(-1);
+  assert.deepEqual([cambioScheda.utente, cambioScheda.operazione, cambioScheda.prima, cambioScheda.dopo], ['Omar Operatore', 'modifica', { stato: 'occupato' }, { stato: 'da_verificare' }]);
+  assert.equal(await righeNelRegistro(omar), righePrima + 7);
+  ok('una modifica cambia solo quello che è cambiato: nel registro una riga per lo stato, una per il defunto corretto, una per quello tolto');
+
+  // foto e documenti: prima si registra il file, poi lo si attacca alla scheda
+  const fileFoto = (await inserisci(db, 'file_caricati', { percorso: 'file/prova-foto', mime: 'image/jpeg', dimensione: 1200, caricato_da: idOmar })).rows[0].id;
+  const fileDoc = (await inserisci(db, 'file_caricati', { percorso: 'file/prova-documento', mime: 'application/pdf', dimensione: 5300, caricato_da: idOmar })).rows[0].id;
+  const conFile = await salva({
+    ...modificata, fotoId: fileFoto,
+    documenti: [{ id: 'DOC-prova1', nome: 'Concessione.pdf', categoria: 'concessione', fileId: fileDoc, mime: 'application/pdf', dimensione: 5300 }],
+  });
+  assert.equal(conFile.fotoId, fileFoto);
+  assert.equal(conFile.documenti.length, 1);
+  assert.deepEqual(
+    { ...conFile.documenti[0], caricatoIl: 0 },
+    { id: 'DOC-prova1', nome: 'Concessione.pdf', categoria: 'concessione', fileId: fileDoc, mime: 'application/pdf', dimensione: 5300, caricatoIl: 0, caricatoDa: 'Omar Operatore' },
+  );
+  const senzaDoc = await salva({ ...conFile, documenti: [] });
+  assert.equal(senzaDoc.documenti, undefined);
+  assert.equal(senzaDoc.fotoId, fileFoto);
+  ok('la foto e i documenti si attaccano alla scheda con il loro file; un documento tolto dall\'app sparisce anche dal database');
+
+  // la scheda salvata è quella che rilegge chiunque apra l'app
+  const riletta = (await chiama('select leggi_censimento() as r')).schede.find((x) => x.id === creata.id);
+  assert.deepEqual(riletta, senzaDoc);
+  ok('la scheda riletta dal database è identica a quella restituita dal salvataggio');
+
+  // tutto insieme o niente
+  const schedeOra = await vede('schede');
+  await rifiuta('una scheda nuova con un defunto sbagliato: non resta scritto niente, nemmeno la scheda', 'defunti_sesso_check',
+    () => salva({ ...dallApp, defunti: [dallApp.defunti[0], { nome: 'Senza', cognome: 'Sesso', sesso: 'X' }] }, true));
+  assert.equal(await vede('schede'), schedeOra);
+  const dopoRifiuto = await salva({ ...dallApp, defunti: [] }, true);
+  assert.equal(Number(dopoRifiuto.id.slice(-6)), Number(creata.id.slice(-6)) + 2);
+  await rifiuta('salvare una scheda che nel database non c\'è', 'non c\'è nel database', () => salva({ ...dallApp, id: 'CIM-RAG-888888' }));
+  await rifiuta('una scheda con un documento il cui file non è mai stato caricato', 'documenti_scheda_file_id_fkey',
+    () => salva({ ...senzaDoc, documenti: [{ id: 'DOC-prova2', nome: 'Fantasma.pdf', categoria: 'altro', fileId: '00000000-0000-4000-8000-000000000000' }] }));
+  await rifiuta('operatore: importare un censimento', 'Solo un amministratore', () => chiama('select importa_censimento($1) as r', [{ cimiteri: [] }]));
+
+  // chi non è abilitato, e chi non ha fatto il login
+  await come(ester);
+  const perEster = await chiama('select leggi_censimento() as r');
+  assert.ok(['operatori', 'cimiteri', 'schede', 'manutenzioni', 'verifiche'].every((k) => perEster[k].length === 0));
+  assert.equal(perEster.config.campi.length, 0);
+  ok('un account che nessuno ha abilitato riceve un censimento vuoto');
+  await rifiuta('salvare una scheda con un account non abilitato', 'non è abilitato', () => salva(senzaDoc));
+  await come(null);
+  await rifiuta('leggere il censimento senza login', 'permission denied', () => chiama('select leggi_censimento() as r'));
+  await rifiuta('salvare una scheda senza login', 'permission denied', () => salva(senzaDoc));
+
+  console.log('\nArchivio di foto e documenti');
+  const nelArchivio = (nome) => db.query("insert into storage.objects (bucket_id, name) values ('archivio', $1)", [nome]);
+  await come(undefined);
+  assert.deepEqual((await db.query("select public, file_size_limit from storage.buckets where id = 'archivio'")).rows[0], { public: false, file_size_limit: 15728640 });
+  await come(omar);
+  await nelArchivio(`file/${fileFoto}`);
+  assert.equal((await db.query('select count(*)::int as n from storage.objects')).rows[0].n, 1);
+  assert.equal((await db.query("update storage.objects set name = 'file/altro'")).affectedRows, 0);
+  assert.equal((await db.query('delete from storage.objects')).affectedRows, 0);
+  ok('l\'archivio è chiuso al pubblico; l\'operatore carica e rilegge un file, ma non lo può cambiare né cancellare');
+  await rifiuta('operatore: caricare un file fuori dalla cartella dei file', 'row-level security', () => nelArchivio('altro/qualcosa.jpg'));
+  await come(ester);
+  await rifiuta('caricare un file con un account non abilitato', 'row-level security', () => nelArchivio(`file/${fileDoc}`));
+  assert.equal((await db.query('select count(*)::int as n from storage.objects')).rows[0].n, 0);
+  await come(null);
+  await rifiuta('caricare un file senza login', 'row-level security', () => nelArchivio(`file/${fileDoc}`));
+  assert.equal((await db.query('select count(*)::int as n from storage.objects')).rows[0].n, 0);
+  ok('chi non è abilitato e chi non ha fatto il login non vedono nessun file');
+
+  // si rimette a posto: i defunti di prova se ne vanno con un salvataggio
+  await come(omar);
+  await salva({ ...senzaDoc, defunti: [] });
+  await come(undefined);
+  assert.equal(await conta('schede'), schedePrima + 3);
 
   console.log('\nAccessi: un utente disattivato');
   await come(anna);

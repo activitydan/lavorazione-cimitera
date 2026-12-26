@@ -5,6 +5,7 @@ import { campiPer } from '../../data/selectors';
 import type { Defunto, Scheda } from '../../data/types';
 import { decedutoDa, oggiISO } from '../../lib/format';
 import { chiave } from '../../lib/lapide';
+import { chiediFoto } from '../../data/remoto';
 import { riduciFoto } from '../../lib/photo';
 import { LetturaLapide, type EsitoLettura } from '../rilievo/LetturaLapide';
 import { Field } from '../ui';
@@ -71,6 +72,7 @@ export function SchedaForm({ s, onChiudi }: { s: Scheda; onChiudi: () => void })
   // lettura della lapide: sulla foto della scheda o su una nuova, in alta risoluzione
   const [lettura, setLettura] = useState<string | null>(null);
   const [daFoto, setDaFoto] = useState(false);
+  if (b.fotoId && !archivioFoto[b.fotoId]) chiediFoto(b.fotoId);
   const fotoScheda = b.fotoId ? archivioFoto[b.fotoId] : undefined;
 
   const nuovaFotoLapide = async (f: string) => {

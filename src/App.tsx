@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { Map as MapIcon } from 'lucide-react';
+import { AttesaDatabase, DatabaseVuoto } from './components/Collegamento';
 import { EntraCome } from './components/EntraCome';
 import { Modali, PannelloScheda } from './components/Modali';
 import { paginaPermessa, paginaSoloComputer, Sidebar } from './components/Sidebar';
@@ -109,6 +110,8 @@ export function App() {
   const pronto = useStore((s) => s.pronto);
   const errore = useStore((s) => s.errore);
   const sessione = useStore((s) => s.sessione);
+  const fonte = useStore((s) => s.fonte);
+  const senzaCimiteri = useStore((s) => s.db.cimiteri.length === 0);
   const r = useRotta();
 
   useEffect(() => {
@@ -120,8 +123,8 @@ export function App() {
     document.querySelector('.content')?.scrollTo(0, 0);
   }, [r.path]);
 
-  // chi era entrato con un account: si chiede al database se l'accesso vale ancora
-  useEffect(() => { void verificaAccount(); }, []);
+  // chi era entrato con un account: si chiede al database se l'accesso vale ancora, e si leggono i suoi dati
+  useEffect(() => { if (pronto) void verificaAccount(); }, [pronto]);
 
   if (!pronto || errore) return <Caricamento errore={errore} />;
 
@@ -134,6 +137,10 @@ export function App() {
     );
 
   if (!sessione) return <EntraCome />;
+
+  // con l'account i dati sono quelli del database: finché non arrivano, l'app non si apre
+  if (sessione.account && fonte !== 'database') return <><AttesaDatabase /><Toasts /></>;
+  if (sessione.account && senzaCimiteri) return <><DatabaseVuoto /><Toasts /></>;
 
   // l'agenzia funebre: solo il suo calendario, le sue pratiche e le sue richieste
   if (sessione.ruolo === 'agenzia')

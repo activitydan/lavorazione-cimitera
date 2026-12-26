@@ -12,6 +12,7 @@ import { descrizioneScheda, labelLista, prioritaDef, useDatiCimitero, useUtente 
 import type { Manutenzione, Scheda } from '../data/types';
 import { righeManutenzioni, scaricaExcel } from '../lib/excel';
 import { aggiungiGiorni, dataBreve, data, normalizza, numero, oggiISO } from '../lib/format';
+import { chiediFoto } from '../data/remoto';
 import { segnapostoImmagine } from '../lib/photo';
 import { useTelefono } from '../lib/schermo';
 import { vaiAllaMappa } from '../lib/vaiMappa';
@@ -32,6 +33,7 @@ const chiusa = (m: Manutenzione) => m.stato === 'risolta' || m.stato === 'annull
 function FotoManutenzione({ m, dopo }: { m: Manutenzione; dopo?: boolean }) {
   const foto = useStore((st) => st.foto);
   const id = dopo ? m.fotoRisoluzione : m.fotoProblemaId;
+  if (id && !foto[id]) chiediFoto(id);
   const src = (id && foto[id]) || segnapostoImmagine();
   return <img src={src} alt={dopo ? 'Foto dopo l’intervento' : 'Foto della segnalazione'} />;
 }

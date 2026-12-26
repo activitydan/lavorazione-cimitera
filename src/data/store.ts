@@ -8,6 +8,16 @@ import type {
   Struttura, Verifica, VoceDaInviare,
 } from './types';
 
+/** Il collegamento con il database, per chi è entrato con l'account. */
+export interface StatoRemoto {
+  /** fermo: non si usa; carico: si stanno leggendo i dati; errore: non ci si è riusciti; pronto: si lavora */
+  stato: 'fermo' | 'carico' | 'errore' | 'pronto';
+  /** schede cambiate che il database non ha ancora */
+  daSalvare: number;
+  /** l'ultimo salvataggio si è fermato per la rete: si riprova da soli */
+  senzaRete: boolean;
+}
+
 export interface Toast {
   id: number;
   testo: string;
@@ -47,6 +57,9 @@ interface Stato {
   ui: UiState;
   toasts: Toast[];
   sessione: Sessione | null;
+  /** da dove vengono i dati: dal browser (ingresso dimostrativo) o dal database (accesso con account) */
+  fonte: 'locale' | 'database';
+  remoto: StatoRemoto;
 }
 
 /**
@@ -55,7 +68,7 @@ interface Stato {
  */
 export const VERSIONE_DATI = 10;
 
-const DB_VUOTO: Database = {
+export const DB_VUOTO: Database = {
   versione: VERSIONE_DATI, cimiteri: [], quadranti: [], viali: [], aree: [], strutture: [], operatori: [], schede: [], concessioni: [], utenze: [], pratiche: [], agenzie: [], richieste: [], defuntiAltrove: [], avvisi: [], lotti: [], invii: [], regole: REGOLE_DEFAULT,
   manutenzioni: [], verifiche: [], alert: [], alertLetti: [], daInviare: [], esportazioni: [],
 };
@@ -93,6 +106,8 @@ export const useStore = create<Stato>(() => ({
   },
   toasts: [],
   sessione: leggiSessione(),
+  fonte: 'locale',
+  remoto: { stato: 'fermo', daSalvare: 0, senzaRete: false },
 }));
 
 const S = () => useStore.getState();
@@ -121,7 +136,7 @@ function spostaDate(v: unknown, giorni: number, chiave = ''): unknown {
   return v;
 }
 
-async function caricaDemo(): Promise<Database> {
+export async function caricaDemo(): Promise<Database> {
   const r = await fetch('./demo/salmup-demo.json', { cache: 'no-cache' });
   if (!r.ok) throw new Error(`Dataset dimostrativo non trovato (${r.status})`);
   let d = await r.json();
@@ -146,33 +161,42 @@ async function caricaDemo(): Promise<Database> {
 }
 
 /** Stati e tipologie non si modificano: valgono sempre quelli di partenza. */
-function configFissa(c: ConfigScheda): ConfigScheda {
+export function configFissa(c: ConfigScheda): ConfigScheda {
   return { ...CONFIG_DEFAULT, ...c, stati: CONFIG_DEFAULT.stati, tipologie: CONFIG_DEFAULT.tipologie };
+}
+
+/**
+ * I dati tenuti nel browser, quelli dell'ingresso dimostrativo.
+ * Se non ci sono, o sono di una versione precedente, si riparte dai dati dimostrativi ("nuovi").
+ */
+export async function leggiLocale(): Promise<{ db: Database; config: ConfigScheda; foto: Record<string, string>; nuovi: boolean }> {
+  let [db, config, foto] = await Promise.all([
+    leggi<Database>(CHIAVI.db),
+    leggi<ConfigScheda>(CHIAVI.config),
+    leggi<Record<string, string>>(CHIAVI.foto),
+  ]);
+  // dati salvati con una versione precedente: si riparte dai dati dimostrativi
+  if (db && db.versione !== VERSIONE_DATI) {
+    await cancellaTutto();
+    db = undefined;
+    config = undefined;
+    foto = undefined;
+    window.setTimeout(() => toast('CimiTera è stata aggiornata: ho ricaricato i dati dimostrativi', 'info'), 600);
+  }
+  const dati = db ?? (await caricaDemo());
+  return {
+    db: { ...DB_VUOTO, ...dati, regole: { ...REGOLE_DEFAULT, ...(dati.regole ?? {}) } },
+    config: config ? configFissa(config) : CONFIG_DEFAULT,
+    foto: foto ?? {},
+    nuovi: !db,
+  };
 }
 
 export async function avvia() {
   try {
-    let [db, config, foto] = await Promise.all([
-      leggi<Database>(CHIAVI.db),
-      leggi<ConfigScheda>(CHIAVI.config),
-      leggi<Record<string, string>>(CHIAVI.foto),
-    ]);
-    // dati salvati con una versione precedente: si riparte dai dati dimostrativi
-    if (db && db.versione !== VERSIONE_DATI) {
-      await cancellaTutto();
-      db = undefined;
-      config = undefined;
-      foto = undefined;
-      window.setTimeout(() => toast('CimiTera è stata aggiornata: ho ricaricato i dati dimostrativi', 'info'), 600);
-    }
-    const dati = db ?? (await caricaDemo());
-    setS({
-      db: { ...DB_VUOTO, ...dati, regole: { ...REGOLE_DEFAULT, ...(dati.regole ?? {}) } },
-      config: config ? configFissa(config) : CONFIG_DEFAULT,
-      foto: foto ?? {},
-      pronto: true,
-    });
-    if (!db) salvaDopo(CHIAVI.db, dati, 50);
+    const locale = await leggiLocale();
+    setS({ db: locale.db, config: locale.config, foto: locale.foto, pronto: true });
+    if (locale.nuovi) salvaDopo(CHIAVI.db, locale.db, 50);
   } catch (e) {
     setS({ errore: (e as Error).message, pronto: true });
   }
@@ -180,13 +204,23 @@ export async function avvia() {
   window.addEventListener('online', () => setRete({ rete: true }));
   window.addEventListener('offline', () => setRete({ rete: false }));
   useStore.subscribe((s, prev) => {
+    // con l'account i dati stanno nel database: quelli tenuti nel browser non si toccano
+    if (s.fonte !== 'locale' || prev.fonte !== 'locale') return;
     if (s.db !== prev.db) salvaDopo(CHIAVI.db, s.db);
     if (s.config !== prev.config) salvaDopo(CHIAVI.config, s.config);
     if (s.foto !== prev.foto) salvaDopo(CHIAVI.foto, s.foto);
   });
 }
 
+/** Con l'account i dati stanno nel database: ripristino e importazione valgono solo per i dati del browser. */
+function soloDatiDelBrowser(): boolean {
+  if (S().fonte !== 'database') return true;
+  toast('Con l\'account i dati stanno nel database: qui non si possono sostituire', 'errore');
+  return false;
+}
+
 export async function ripristinaDemo() {
+  if (!soloDatiDelBrowser()) return;
   await cancellaTutto();
   const dati = await caricaDemo();
   setS({ db: dati, config: CONFIG_DEFAULT, foto: {}, filtri: FILTRI_VUOTI });
@@ -199,6 +233,7 @@ export function esportaBackup(): string {
 }
 
 export function importaBackup(testo: string) {
+  if (!soloDatiDelBrowser()) return;
   const b = JSON.parse(testo);
   if (!['CimiTera', 'SALM-APP', 'SALM-UP'].includes(b?.app) || !b.db || !b.config) throw new Error('File non riconosciuto come backup di CimiTera');
   setS({ db: { ...DB_VUOTO, ...b.db }, config: configFissa(b.config), foto: b.foto ?? {} });
@@ -419,8 +454,19 @@ export function creaScheda(dati: Omit<Scheda, 'id' | 'rilevatoIl' | 'aggiornatoI
   return s;
 }
 
+/** Un codice che non si ripete (uuid): è il nome che un file ha nel database. */
+export function codiceUnico(): string {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
 export function aggiungiFoto(dataUrl: string): string {
-  const id = `F-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  // con l'account il file va nel database: il suo codice si decide qui, così la foto si vede subito
+  const id = S().fonte === 'database' ? codiceUnico() : `F-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   setS((s) => ({ foto: { ...s.foto, [id]: dataUrl } }));
   return id;
 }
@@ -430,7 +476,7 @@ export function aggiungiDocumento(schedaId: string, d: { nome: string; categoria
   const s = schedaPerId(schedaId);
   if (!s) return;
   const doc: DocumentoScheda = {
-    id: `DOC-${Date.now().toString(36)}`, nome: d.nome, categoria: d.categoria, defunto: d.defunto, fileId: aggiungiFoto(d.dataUrl), mime: d.mime, dimensione: d.dimensione,
+    id: `DOC-${Date.now().toString(36)}${S().fonte === 'database' ? `-${Math.random().toString(36).slice(2, 6)}` : ''}`, nome: d.nome, categoria: d.categoria, defunto: d.defunto, fileId: aggiungiFoto(d.dataUrl), mime: d.mime, dimensione: d.dimensione,
     caricatoIl: adessoISO(), caricatoDa: utenteCorrente(),
   };
   aggiornaScheda(schedaId, { documenti: [...(s.documenti ?? []), doc] }, `Documento caricato: ${d.nome}`);

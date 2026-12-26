@@ -52,7 +52,7 @@ function Accedi({ indietro }: { indietro: () => void }) {
         {errore && <div className="callout callout--danger" role="alert">{ERRORI[errore]}</div>}
         <button className="btn btn--primary btn--block" type="submit" disabled={attesa}>{attesa ? 'Accesso in corso…' : 'Accedi'}</button>
       </form>
-      <p className="entra__nota">L'account te lo dà l'amministratore. Per ora, dopo l'accesso, i dati restano quelli dimostrativi.</p>
+      <p className="entra__nota">L'account te lo dà l'amministratore. Con l'account lavori sui dati del database.</p>
       <button className="btn btn--ghost btn--sm" onClick={indietro}><ArrowLeft size={15} />Indietro</button>
     </>
   );
