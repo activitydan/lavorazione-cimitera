@@ -8,6 +8,7 @@
 // 3. li rilegge, li rimette nella forma che usa l'app e controlla che siano uguali
 // 4. controlla le regole: codici automatici, valori non ammessi, registro che non si tocca
 // 5. controlla gli accessi: chi non ha fatto il login, chi non è abilitato, operatore, amministratore
+// 6. controlla il registro automatico: ogni modifica lascia la sua riga, a nome di chi l'ha fatta
 //
 // Le due funzioni "carica" e "rileggi" dicono come ogni dato dell'app diventa una riga
 // del database e ritorno: sono la traccia per collegare l'app.
@@ -316,9 +317,13 @@ ok(`${file.length} file applicati, ${tabelle.length} tabelle create`);
 assert.deepEqual(tabelle.filter((t) => !t.chiusa).map((t) => t.nome), [], 'Ci sono tabelle senza protezione');
 ok('tutte le tabelle nascono chiuse (row level security accesa)');
 
+const registroAllaPartenza = (await db.query('select operazione, utente from registro_modifiche')).rows;
+
 console.log('\nDati dimostrativi');
 const { utenti } = await carica(db);
 const conta = async (t) => (await db.query(`select count(*)::int as n from ${t}`)).rows[0].n;
+const schedeNelRegistro = await conta("registro_modifiche where tabella = 'schede' and operazione = 'inserimento'");
+const defuntiNelRegistro = await conta("registro_modifiche where tabella = 'defunti' and operazione = 'inserimento'");
 const tuttiDefunti = demo.schede.reduce((n, s) => n + (s.defunti?.length ?? 0), 0);
 const tuttiDocumenti = demo.schede.reduce((n, s) => n + (s.documenti?.length ?? 0), 0);
 assert.equal(await conta('schede'), demo.schede.length);
@@ -397,6 +402,11 @@ assert.ok(new Date(dopo) > new Date(prima));
 ok('"aggiornato il" della scheda si aggiorna da solo');
 
 console.log('\nRegistro delle modifiche');
+assert.deepEqual(registroAllaPartenza, [{ operazione: 'nota', utente: 'Sistema' }]);
+ok('in un database nuovo il registro parte con la sola nota di accensione');
+assert.equal(schedeNelRegistro, demo.schede.length);
+assert.equal(defuntiNelRegistro, tuttiDefunti);
+ok(`caricando i dati dimostrativi ogni riga ha lasciato la sua: ${schedeNelRegistro} schede, ${defuntiNelRegistro} defunti`);
 const voce = (await inserisci(db, 'registro_modifiche', { utente_id: utenti.get('ufficio'), utente: UFFICIO, operazione: 'nota', descrizione: 'Aggiunto il campo "Materiale lapide"' })).rows[0];
 ok('una riga si può aggiungere');
 await rifiuta('cambiare una riga del registro', 'Il registro delle modifiche non si cambia', () => db.query("update registro_modifiche set descrizione = 'Altro' where id = $1", [voce.id]));
@@ -485,6 +495,85 @@ try {
   await rifiuta('amministratore: svuotare le schede in un colpo', 'permission denied', () => db.query('truncate schede cascade'));
   await rifiuta('l\'ultimo amministratore che si disattiva da solo', 'Deve restare almeno un amministratore', () => db.query("update utenti set attivo = false where email = 'anna@esempio.it'"));
 
+  console.log('\nRegistro automatico');
+  // le righe del registro le legge il database stesso; poi si torna a lavorare come "chi"
+  const voci = async (chi, tabella, riga) => {
+    await come(undefined);
+    const righe = (await db.query('select utente_id, utente, operazione, descrizione, prima, dopo from registro_modifiche where tabella = $1 and riga = $2 order by id', [tabella, String(riga)])).rows;
+    await come(chi);
+    return righe;
+  };
+  const righeNelRegistro = async (chi) => {
+    await come(undefined);
+    const n = await conta('registro_modifiche');
+    await come(chi);
+    return n;
+  };
+
+  await come(omar);
+  const seguita = (await inserisci(db, 'schede', { ...base, cimitero_id: 'ragusa-centro' })).rows[0];
+  await db.query("update schede set stato = 'occupato', note = 'Prova del registro' where id = $1", [seguita.id]);
+  await db.query("update schede set stato = 'occupato' where id = $1", [seguita.id]);
+  const dellaScheda = await voci(omar, 'schede', seguita.id);
+  assert.deepEqual(dellaScheda.map((v) => v.operazione), ['inserimento', 'modifica']);
+  assert.ok(dellaScheda.every((v) => v.utente === 'Omar Operatore' && v.utente_id === io));
+  assert.equal(dellaScheda[0].prima, null);
+  assert.equal(dellaScheda[0].dopo.id, seguita.id);
+  assert.equal(dellaScheda[0].dopo.tipologia, 'loculo');
+  ok(`una scheda nuova lascia la sua riga, con tutti i dati e il nome di chi l'ha fatta (${dellaScheda[0].utente})`);
+  assert.deepEqual(dellaScheda[1].prima, { note: null, stato: 'libero' });
+  assert.deepEqual(dellaScheda[1].dopo, { note: 'Prova del registro', stato: 'occupato' });
+  assert.equal(dellaScheda[1].descrizione, 'Cambiati: note, stato');
+  ok('una modifica lascia solo i campi cambiati, com\'erano e come sono diventati; salvare senza cambiare niente non lascia righe');
+  const defunto = (await inserisci(db, 'defunti', { scheda_id: seguita.id, nome: 'Rosa', cognome: 'Prova' })).rows[0];
+  await db.query('delete from defunti where id = $1', [defunto.id]);
+  const delDefunto = await voci(omar, 'defunti', defunto.id);
+  assert.deepEqual(delDefunto.map((v) => v.operazione), ['inserimento', 'eliminazione']);
+  assert.equal(delDefunto[1].prima.cognome, 'Prova');
+  assert.equal(delDefunto[1].dopo, null);
+  ok('un\'eliminazione lascia la riga com\'era prima di sparire');
+  const assegnata = (await inserisci(db, 'manutenzioni', { cimitero_id: 'ragusa-centro', scheda_id: seguita.id, categoria: 'pulizia', descrizione: 'Prova' })).rows[0];
+  await inserisci(db, 'manutenzioni_operatori', { manutenzione_id: assegnata.id, utente_id: io });
+  assert.equal((await voci(omar, 'manutenzioni_operatori', `${assegnata.id}/${io}`)).length, 1);
+  ok('anche l\'assegnazione di un operatore a una manutenzione lascia la sua riga');
+
+  const primaDeiRifiuti = await righeNelRegistro(omar);
+  assert.equal((await db.query("update campi_scheda set nome = 'Cambiato'")).affectedRows, 0);
+  await assert.rejects(() => inserisci(db, 'schede', { ...base, cimitero_id: 'ragusa-centro', stato: 'boh' }));
+  assert.equal(await righeNelRegistro(omar), primaDeiRifiuti);
+  ok('una modifica rifiutata non lascia righe');
+  await rifiuta('operatore: scrivere a mano una riga nel registro', 'row-level security', () => inserisci(db, 'registro_modifiche', { utente_id: io, utente: 'Omar Operatore', operazione: 'nota', descrizione: 'Scritta a mano' }));
+
+  await come(anna);
+  await rifiuta('amministratore: scrivere a mano una riga che sembra automatica', 'row-level security', () => inserisci(db, 'registro_modifiche', { utente_id: me, utente: 'Anna Amministratrice', tabella: 'schede', riga: seguita.id, operazione: 'eliminazione' }));
+  assert.equal((await db.query("update categorie_manutenzione set nome = 'Pulizia ordinaria' where id = 'pulizia'")).affectedRows, 1);
+  const dellaCategoria = (await voci(anna, 'categorie_manutenzione', 'pulizia')).at(-1);
+  assert.equal(dellaCategoria.utente, 'Anna Amministratrice');
+  assert.deepEqual([dellaCategoria.prima, dellaCategoria.dopo], [{ nome: 'Pulizia generale' }, { nome: 'Pulizia ordinaria' }]);
+  assert.equal((await db.query('select count(*)::int as n from registro_modifiche where tabella = $1 and riga = $2', ['schede', seguita.id])).rows[0].n, 2);
+  ok('le modifiche alle Impostazioni portano il nome dell\'amministratore, che le rilegge dal registro');
+  const idNina = (await db.query("select id from utenti where email = 'nina@esempio.it'")).rows[0].id;
+  const diNina = (await voci(anna, 'utenti', idNina)).at(-1);
+  assert.equal(diNina.utente, 'Sistema');
+  assert.deepEqual(diNina.dopo, { account_id: nina });
+  ok('il collegamento automatico tra persona e account resta scritto, a nome di "Sistema"');
+
+  await come(undefined);
+  await db.query("update schede set note = 'Corretta dal pannello' where id = $1", [seguita.id]);
+  const dalPannello = (await voci(undefined, 'schede', seguita.id)).at(-1);
+  assert.deepEqual([dalPannello.utente, dalPannello.utente_id], ['Sistema', null]);
+  ok('chi cambia i dati fuori dall\'app (il pannello di Supabase) lascia la sua riga, a nome di "Sistema"');
+  await db.transaction(async (tx) => {
+    await tx.query('truncate manutenzioni_operatori');
+    const svuotata = (await tx.query("select operazione, descrizione from registro_modifiche where tabella = 'manutenzioni_operatori' order by id desc limit 1")).rows[0];
+    assert.deepEqual(svuotata, { operazione: 'eliminazione', descrizione: 'Tabella svuotata in un colpo solo' });
+    await tx.rollback();
+  });
+  ok('una tabella svuotata in un colpo lascia comunque la sua traccia');
+  await rifiuta('cambiare una riga scritta dal database', 'Il registro delle modifiche non si cambia', () => db.query("update registro_modifiche set utente = 'Nessuno' where tabella = 'schede' and riga = $1", [seguita.id]));
+
+  console.log('\nAccessi: un utente disattivato');
+  await come(anna);
   assert.equal((await db.query("update utenti set attivo = false where email = 'omar@esempio.it'")).affectedRows, 1);
   await come(omar);
   assert.equal(await vede('schede'), 0);
@@ -496,4 +585,20 @@ assert.equal(await conta('defunti'), tuttiDefunti);
 ok('i dati sono rimasti tutti al loro posto');
 
 await db.close();
+
+// Un database che ha già dei dati quando arriva il file del registro (come quello vero, dove c'era già il primo amministratore)
+console.log('\nRegistro automatico: un database che ha già dei dati');
+const fileDelRegistro = file.find((f) => f.endsWith('_registro_automatico.sql'));
+assert.ok(fileDelRegistro, 'Manca il file del registro automatico');
+const conDati = new PGlite();
+await conDati.exec(readFileSync(join(qui, 'supabase-finto.sql'), 'utf8'));
+for (const f of file) {
+  if (f === fileDelRegistro) await conDati.query("insert into utenti (nome, email, ruolo) values ('Primo Presente', 'primo@esempio.it', 'amministratore')");
+  await conDati.exec(readFileSync(join(cartellaMigrazioni, f), 'utf8'));
+}
+const partenza = (await conDati.query('select utente, tabella, operazione, dopo from registro_modifiche order by id')).rows;
+assert.deepEqual(partenza.map((v) => [v.operazione, v.tabella, v.utente]), [['nota', null, 'Sistema'], ['inserimento', 'utenti', 'Sistema']]);
+assert.equal(partenza[1].dopo.nome, 'Primo Presente');
+ok('quello che c\'era già quando parte il registro ci entra subito, così la storia è completa');
+await conDati.close();
 console.log(`\nTutto a posto: ${controlli} controlli in ${((Date.now() - inizio) / 1000).toFixed(1)} secondi.\n`);
