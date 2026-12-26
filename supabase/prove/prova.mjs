@@ -2,11 +2,12 @@
 //
 //   npm run db:prova        (dalla cartella del progetto)
 //
-// 1. crea un PostgreSQL in memoria e ci applica i file di supabase/migrations
+// 1. crea un PostgreSQL in memoria, ci mette quello che Supabase ha già di suo (supabase-finto.sql)
+//    e ci applica i file di supabase/migrations
 // 2. ci carica i dati dimostrativi del censimento (public/demo/salmup-demo.json)
 // 3. li rilegge, li rimette nella forma che usa l'app e controlla che siano uguali
-// 4. controlla le regole: codici automatici, valori non ammessi, registro che non si tocca,
-//    tabelle chiuse a chi non ha un permesso
+// 4. controlla le regole: codici automatici, valori non ammessi, registro che non si tocca
+// 5. controlla gli accessi: chi non ha fatto il login, chi non è abilitato, operatore, amministratore
 //
 // Le due funzioni "carica" e "rileggi" dicono come ogni dato dell'app diventa una riga
 // del database e ritorno: sono la traccia per collegare l'app.
@@ -307,6 +308,7 @@ const versione = (await db.query('select version() as v')).rows[0].v.split(' on 
 
 console.log(`\nDatabase di prova: ${versione}\n`);
 console.log('Tabelle');
+await db.exec(readFileSync(join(qui, 'supabase-finto.sql'), 'utf8'));
 const file = readdirSync(cartellaMigrazioni).filter((f) => f.endsWith('.sql')).sort();
 for (const f of file) await db.exec(readFileSync(join(cartellaMigrazioni, f), 'utf8'));
 const tabelle = (await db.query("select c.relname as nome, c.relrowsecurity as chiusa from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' order by 1")).rows;
@@ -402,21 +404,93 @@ await rifiuta('cancellare una riga del registro', 'Il registro delle modifiche n
 await rifiuta('svuotare il registro', 'Il registro delle modifiche non si cambia', () => db.query('truncate registro_modifiche'));
 
 console.log('\nAccessi');
-// una persona qualsiasi, con gli stessi diritti di partenza che Supabase dà a chi usa l'app
-await db.exec('create role persona; grant usage on schema public to persona; grant select, insert, update, delete on all tables in schema public to persona;');
-await db.exec('set role persona');
-try {
-  for (const t of ['schede', 'defunti', 'utenti', 'registro_modifiche', 'contatori']) {
-    assert.equal((await db.query(`select count(*)::int as n from ${t}`)).rows[0].n, 0, `${t}: si legge senza permesso`);
-  }
-  ok('senza un permesso scritto non si legge niente: schede, defunti, utenti, registro e contatori risultano vuoti');
-  await rifiuta('scrivere una scheda senza permesso', 'row-level security', () => inserisci(db, 'schede', { ...base, cimitero_id: 'ragusa-centro' }));
-  assert.equal((await db.query("update schede set note = 'x'")).affectedRows, 0);
-  assert.equal((await db.query('delete from defunti')).affectedRows, 0);
-  ok('senza permesso non si cambia e non si cancella niente');
-  await rifiuta('chiamare da fuori la funzione che dà i numeri', 'permission denied', () => db.query("select prossimo_numero('scheda:ragusa-centro')"));
-} finally {
+// Un account come lo crea Supabase (qui senza password: la prova non ne ha bisogno).
+const account = async (email, confermato = true) =>
+  (await db.query('insert into auth.users (email, email_confirmed_at) values ($1, $2) returning id', [email, confermato ? new Date().toISOString() : null])).rows[0].id;
+// Da qui in poi le richieste arrivano come: undefined = il database stesso, null = senza login, un id = quell'account.
+async function come(id) {
   await db.exec('reset role');
+  await db.query("select set_config('request.jwt.claims', $1, false)", [id ? JSON.stringify({ sub: id, role: 'authenticated' }) : '']);
+  if (id !== undefined) await db.exec(id === null ? 'set role anon' : 'set role authenticated');
+}
+const vede = async (t) => (await db.query(`select count(*)::int as n from ${t}`)).rows[0].n;
+const collegato = async (email) => (await db.query('select account_id from utenti where email = $1', [email])).rows[0].account_id;
+
+try {
+  // l'amministratore scrive la persona, poi nasce l'account (anche con maiuscole diverse)
+  await inserisci(db, 'utenti', { nome: 'Anna Amministratrice', email: 'anna@esempio.it', ruolo: 'amministratore' });
+  const anna = await account('ANNA@esempio.it');
+  assert.equal(await collegato('anna@esempio.it'), anna);
+  // l'account c'è già, poi l'amministratore scrive la persona
+  const omar = await account('omar@esempio.it');
+  await inserisci(db, 'utenti', { nome: 'Omar Operatore', email: 'omar@esempio.it' });
+  assert.equal(await collegato('omar@esempio.it'), omar);
+  ok('persona e account con la stessa email si collegano da soli, in tutti e due gli ordini');
+  // finché l'email non è confermata, niente
+  await inserisci(db, 'utenti', { nome: 'Nina Nuova', email: 'nina@esempio.it' });
+  const nina = await account('nina@esempio.it', false);
+  assert.equal(await collegato('nina@esempio.it'), null);
+  await db.query('update auth.users set email_confirmed_at = now() where id = $1', [nina]);
+  assert.equal(await collegato('nina@esempio.it'), nina);
+  ok('un account con l\'email non confermata non si collega; appena la conferma, sì');
+  // un account che nessuno ha abilitato
+  const ester = await account('ester@esempio.it');
+  const tutteLeSchede = await conta('schede');
+
+  await come(null);
+  await rifiuta('leggere le schede senza login', 'permission denied', () => vede('schede'));
+  await rifiuta('scrivere una scheda senza login', 'permission denied', () => inserisci(db, 'schede', { ...base, cimitero_id: 'ragusa-centro' }));
+
+  await come(ester);
+  for (const t of ['schede', 'defunti', 'utenti', 'registro_modifiche']) assert.equal(await vede(t), 0, `${t}: letto da un account non abilitato`);
+  ok('un account che nessuno ha abilitato non legge niente');
+  await rifiuta('scrivere una scheda con un account non abilitato', 'row-level security', () => inserisci(db, 'schede', { ...base, cimitero_id: 'ragusa-centro' }));
+
+  await come(omar);
+  assert.equal(await vede('schede'), tutteLeSchede);
+  const sua = (await inserisci(db, 'schede', { ...base, cimitero_id: 'ragusa-centro' })).rows[0];
+  assert.match(sua.id, /^CIM-RAG-\d{6}$/);
+  assert.equal((await db.query("update schede set stato = 'occupato' where id = $1", [sua.id])).affectedRows, 1);
+  await inserisci(db, 'defunti', { scheda_id: sua.id, nome: 'Mario', cognome: 'Prova' });
+  assert.equal((await db.query('delete from defunti where scheda_id = $1', [sua.id])).affectedRows, 1);
+  const suaManutenzione = (await inserisci(db, 'manutenzioni', { cimitero_id: 'ragusa-centro', scheda_id: sua.id, categoria: 'pulizia', descrizione: 'Prova' })).rows[0];
+  assert.match(suaManutenzione.id, /^MAN-\d{4}-\d{4}$/);
+  const io = (await db.query('select privato.utente_corrente() as id')).rows[0].id;
+  await inserisci(db, 'file_caricati', { percorso: 'prova/foto.jpg', mime: 'image/jpeg', dimensione: 1, caricato_da: io });
+  ok(`l'operatore legge tutte le ${tutteLeSchede} schede e lavora: scheda ${sua.id}, defunto, manutenzione, foto`);
+  await rifiuta('operatore: caricare un file a nome di un altro', 'row-level security', () => inserisci(db, 'file_caricati', { percorso: 'prova/altro.jpg', mime: 'image/jpeg', dimensione: 1, caricato_da: utenti.get('op-1') }));
+  await rifiuta('operatore: aggiungere un campo alla scheda (Impostazioni)', 'row-level security', () => inserisci(db, 'campi_scheda', { id: 'prova', nome: 'Prova', tipo: 'testo', sezione_id: 'manufatto' }));
+  await rifiuta('operatore: aggiungere un utente', 'row-level security', () => inserisci(db, 'utenti', { nome: 'Intruso', email: 'intruso@esempio.it', ruolo: 'amministratore' }));
+  assert.equal((await db.query("update campi_scheda set nome = 'Cambiato'")).affectedRows, 0);
+  assert.equal((await db.query("update utenti set ruolo = 'amministratore' where email = 'omar@esempio.it'")).affectedRows, 0);
+  assert.equal((await db.query("update cimiteri set nome = 'Cambiato'")).affectedRows, 0);
+  assert.equal((await db.query('delete from schede where id = $1', [sua.id])).affectedRows, 0);
+  assert.equal((await db.query('delete from manutenzioni where id = $1', [suaManutenzione.id])).affectedRows, 0);
+  assert.equal(await vede('registro_modifiche'), 0);
+  ok('l\'operatore non cambia Impostazioni, utenti e cimiteri, non si promuove da solo, non elimina schede, non legge il registro');
+
+  await come(anna);
+  await inserisci(db, 'campi_scheda', { id: 'prova', nome: 'Prova', tipo: 'testo', sezione_id: 'manufatto' });
+  assert.equal((await db.query("update categorie_manutenzione set nome = 'Pulizia generale' where id = 'pulizia'")).affectedRows, 1);
+  await inserisci(db, 'utenti', { nome: 'Piero Nuovo', email: 'piero@esempio.it' });
+  assert.equal((await db.query('delete from manutenzioni where id = $1', [suaManutenzione.id])).affectedRows, 1);
+  assert.equal((await db.query('delete from schede where id = $1', [sua.id])).affectedRows, 1);
+  const me = (await db.query('select privato.utente_corrente() as id')).rows[0].id;
+  await inserisci(db, 'registro_modifiche', { utente_id: me, utente: 'Anna Amministratrice', operazione: 'nota', descrizione: 'Aggiunto il campo "Prova"' });
+  assert.ok((await vede('registro_modifiche')) >= 1);
+  ok('l\'amministratore cambia Impostazioni, aggiunge utenti, elimina, legge il registro e ci scrive una nota');
+  await rifiuta('amministratore: scrivere nel registro a nome di un altro', 'row-level security', () => inserisci(db, 'registro_modifiche', { utente_id: utenti.get('op-1'), utente: 'Altro', operazione: 'nota' }));
+  await rifiuta('amministratore: collegare a mano un account a una persona', 'permission denied', () => db.query("update utenti set account_id = null where email = 'nina@esempio.it'"));
+  await rifiuta('amministratore: toccare i contatori dei codici', 'permission denied', () => vede('contatori'));
+  await rifiuta('amministratore: svuotare le schede in un colpo', 'permission denied', () => db.query('truncate schede cascade'));
+  await rifiuta('l\'ultimo amministratore che si disattiva da solo', 'Deve restare almeno un amministratore', () => db.query("update utenti set attivo = false where email = 'anna@esempio.it'"));
+
+  assert.equal((await db.query("update utenti set attivo = false where email = 'omar@esempio.it'")).affectedRows, 1);
+  await come(omar);
+  assert.equal(await vede('schede'), 0);
+  ok('un utente disattivato dall\'amministratore non legge più niente');
+} finally {
+  await come(undefined);
 }
 assert.equal(await conta('defunti'), tuttiDefunti);
 ok('i dati sono rimasti tutti al loro posto');
