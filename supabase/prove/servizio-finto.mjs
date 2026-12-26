@@ -129,6 +129,8 @@ async function rispondi(req, corpo) {
       const chiamate = {
         leggi_censimento: ['select leggi_censimento() as r', []],
         salva_scheda: ['select salva_scheda($1, $2, $3) as r', [d.dati, d.nuova ?? false, d.chiave ?? null]],
+        salva_manutenzione: ['select salva_manutenzione($1, $2, $3) as r', [d.dati, d.nuova ?? false, d.chiave ?? null]],
+        salva_verifica: ['select salva_verifica($1, $2, $3) as r', [d.dati, d.nuova ?? false, d.chiave ?? null]],
         importa_censimento: ['select importa_censimento($1) as r', [d.dati]],
       };
       const chiamata = chiamate[percorso.slice('/rest/v1/rpc/'.length)];

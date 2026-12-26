@@ -583,14 +583,24 @@ export function segnaLetti(ids: string[]) {
 
 const CHIUSE: Manutenzione['stato'][] = ['risolta', 'annullata'];
 
+/** Il codice dopo il più alto già usato: non si ripete nemmeno se in mezzo manca un numero. */
+function codiceDopo(righe: { id: string }[], prefisso: string, cifre: number): string {
+  let max = 0;
+  for (const r of righe) {
+    if (!r.id.startsWith(prefisso)) continue;
+    const n = parseInt(r.id.slice(prefisso.length), 10);
+    if (n > max) max = n;
+  }
+  return prefisso + String(max + 1).padStart(cifre, '0');
+}
+
 function nomeCategoria(id: string): string {
   return S().config.categorieManutenzione.find((c) => c.id === id)?.label ?? id;
 }
 
 export function creaManutenzione(m: Omit<Manutenzione, 'id' | 'segnalataIl' | 'stato'> & { stato?: Manutenzione['stato'] }) {
-  const anno = new Date().getFullYear();
-  const n = S().db.manutenzioni.filter((x) => x.id.startsWith(`MAN-${anno}-`)).length + 1;
-  const nuova: Manutenzione = { ...m, id: `MAN-${anno}-${String(n).padStart(4, '0')}`, segnalataIl: oggiISO(), stato: m.stato ?? 'aperta' };
+  const prefisso = `MAN-${new Date().getFullYear()}-`;
+  const nuova: Manutenzione = { ...m, id: codiceDopo(S().db.manutenzioni, prefisso, 4), segnalataIl: oggiISO(), stato: m.stato ?? 'aperta' };
   setDb((db) => ({ manutenzioni: [...db.manutenzioni, nuova] }));
   const s = schedaPerId(m.schedaId);
   if (s && s.stato !== 'da_manutenzionare') aggiornaScheda(s.id, { stato: 'da_manutenzionare' }, `Segnalata manutenzione ${nuova.id}`);
@@ -651,8 +661,7 @@ export function risolviManutenzione(id: string, fotoId: string, note: string) {
 // ---------------------------------------------------------------------------
 
 export function creaVerifica(v: Omit<Verifica, 'id' | 'assegnataIl' | 'stato'>, segnaDaVerificare: boolean) {
-  const n = S().db.verifiche.length + 1;
-  const nuova: Verifica = { ...v, id: `VER-${String(n).padStart(4, '0')}`, assegnataIl: oggiISO(), stato: 'aperta' };
+  const nuova: Verifica = { ...v, id: codiceDopo(S().db.verifiche, 'VER-', 4), assegnataIl: oggiISO(), stato: 'aperta' };
   setDb((db) => ({ verifiche: [...db.verifiche, nuova] }));
   const op = S().db.operatori.find((o) => o.id === v.operatoreId);
   aggiornaScheda(v.schedaId, segnaDaVerificare ? { stato: 'da_verificare' } : {}, `Verifica ${nuova.id} assegnata a ${op?.nome ?? 'operatore'}`);

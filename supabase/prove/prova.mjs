@@ -12,6 +12,7 @@
 // 6. controlla il registro automatico: ogni modifica lascia la sua riga, a nome di chi l'ha fatta
 //
 // 7. controlla come l'app legge e salva una scheda, e l'archivio di foto e documenti
+// 8. controlla come l'app salva manutenzioni e verifiche
 //
 // I pacchetti dell'importazione li prepara lo stesso file che usa l'app (src/data/pacchetti.ts).
 
@@ -546,6 +547,101 @@ try {
   await rifiuta('caricare un file senza login', 'row-level security', () => nelArchivio(`file/${fileDoc}`));
   assert.equal((await db.query('select count(*)::int as n from storage.objects')).rows[0].n, 0);
   ok('chi non è abilitato e chi non ha fatto il login non vedono nessun file');
+
+  console.log('\nCome l\'app salva manutenzioni e verifiche');
+  await come(undefined);
+  const idAnna = (await db.query("select id from utenti where lower(email) = 'anna@esempio.it'")).rows[0].id;
+  const manPrima = await conta('manutenzioni');
+  const verPrima = await conta('verifiche');
+  const demoRisolta = demo.manutenzioni.find((m) => m.fotoRisoluzione === 'demo');
+  await come(omar);
+  const salvaMan = (dati, nuova = false, chiave = null) => chiama('select salva_manutenzione($1, $2, $3) as r', [dati, nuova, chiave]);
+  const salvaVer = (dati, nuova = false, chiave = null) => chiama('select salva_verifica($1, $2, $3) as r', [dati, nuova, chiave]);
+  const ultima = async (tabella, riga) => (await voci(omar, tabella, riga)).at(-1);
+
+  // una segnalazione come la manda l'app: codice provvisorio e firma scritti dall'app; la rete cade e l'app la rimanda
+  const manApp = {
+    id: 'MAN-2026-9999', schedaId: creata.id, cimiteroId: 'ragusa-centro', categoria: 'pulizia', priorita: 'alta', stato: 'aperta',
+    descrizione: 'Lapide da pulire', segnalataDa: 'op-1', segnalataIl: '2026-12-26',
+  };
+  const chiaveMan = '22222222-3333-4444-8555-666666666666';
+  const manCreata = await salvaMan(manApp, true, chiaveMan);
+  assert.match(manCreata.id, /^MAN-2026-\d{4}$/);
+  assert.notEqual(manCreata.id, manApp.id);
+  assert.deepEqual(manCreata, { ...manApp, id: manCreata.id, segnalataDa: idOmar });
+  assert.equal((await salvaMan(manApp, true, chiaveMan)).id, manCreata.id);
+  assert.equal(await vede('manutenzioni'), manPrima + 1);
+  assert.deepEqual([(await ultima('manutenzioni', manCreata.id)).utente, (await voci(omar, 'manutenzioni', manCreata.id)).length], ['Omar Operatore', 1]);
+  ok(`una manutenzione nuova riceve il codice dal database (${manCreata.id}) e la firma di chi ha fatto il login; mandata due volte resta una sola`);
+
+  // programmata con due operatori, poi uno viene tolto
+  const programmata = await salvaMan({ ...manCreata, stato: 'programmata', dataProgrammata: '2027-01-10', operatoriIds: [idOmar, idAnna] });
+  assert.deepEqual([programmata.stato, programmata.dataProgrammata, [...programmata.operatoriIds].sort()], ['programmata', '2027-01-10', [idOmar, idAnna].sort()]);
+  const cambioMan = await ultima('manutenzioni', manCreata.id);
+  assert.deepEqual([cambioMan.operazione, cambioMan.prima, cambioMan.dopo], ['modifica', { stato: 'aperta', data_programmata: null }, { stato: 'programmata', data_programmata: '2027-01-10' }]);
+  const righeProgrammata = await righeNelRegistro(omar);
+  assert.deepEqual(await salvaMan(programmata), programmata);
+  assert.equal(await righeNelRegistro(omar), righeProgrammata);
+  const unSolo = await salvaMan({ ...programmata, operatoriIds: [idOmar] });
+  assert.deepEqual(unSolo.operatoriIds, [idOmar]);
+  assert.equal(await righeNelRegistro(omar), righeProgrammata + 1);
+  ok('programmarla scrive la data e gli operatori; salvarla uguale non scrive righe; togliere un operatore ne scrive una sola');
+
+  // risolta con la foto, e riletta
+  const risolta = await salvaMan({ ...unSolo, stato: 'risolta', risoltaIl: '2027-01-10', fotoRisoluzione: fileFoto, noteRisoluzione: 'Pulita' });
+  assert.deepEqual([risolta.stato, risolta.risoltaIl, risolta.fotoRisoluzione, risolta.noteRisoluzione], ['risolta', '2027-01-10', fileFoto, 'Pulita']);
+  assert.deepEqual((await chiama('select leggi_censimento() as r')).manutenzioni.find((x) => x.id === manCreata.id), risolta);
+  ok('risolverla attacca la foto; la manutenzione riletta dal database è identica a quella restituita dal salvataggio');
+
+  // una parte comune (senza scheda) e una manutenzione dei dati dimostrativi, con la sua foto finta
+  const comune = await salvaMan({ ...manApp, id: 'MAN-2026-9998', schedaId: '', luogo: 'Viale centrale' }, true);
+  assert.deepEqual([comune.schedaId, comune.luogo], ['', 'Viale centrale']);
+  assert.equal(Number(comune.id.slice(-4)), Number(manCreata.id.slice(-4)) + 1);
+  const lettaDemo = (await chiama('select leggi_censimento() as r')).manutenzioni.find((x) => x.id === demoRisolta.id);
+  const demoToccata = await salvaMan({ ...lettaDemo, noteRisoluzione: 'Nota corretta' });
+  assert.deepEqual([demoToccata.fotoRisoluzione, demoToccata.noteRisoluzione], ['demo', 'Nota corretta']);
+  await salvaMan(lettaDemo);
+  ok('una manutenzione su una parte comune non ha scheda; quella dei dati dimostrativi tiene la sua foto');
+
+  await rifiuta('una manutenzione risolta senza la data', 'manutenzioni_risolta', () => salvaMan({ ...unSolo, stato: 'risolta' }));
+  await rifiuta('una manutenzione con una foto mai caricata', 'manutenzioni_foto_risoluzione_id_fkey',
+    () => salvaMan({ ...unSolo, stato: 'risolta', risoltaIl: '2027-01-10', fotoRisoluzione: '00000000-0000-4000-8000-000000000000' }));
+  await rifiuta('una manutenzione su una scheda che non esiste', 'manutenzioni_scheda_id_fkey', () => salvaMan({ ...manApp, schedaId: 'CIM-RAG-888888' }, true));
+  await rifiuta('una manutenzione con un operatore che non esiste', 'manutenzioni_operatori_utente_id_fkey',
+    () => salvaMan({ ...risolta, operatoriIds: ['00000000-0000-4000-8000-000000000000'] }));
+  assert.deepEqual((await chiama('select leggi_censimento() as r')).manutenzioni.find((x) => x.id === manCreata.id), risolta);
+  await rifiuta('salvare una manutenzione che nel database non c\'è', 'non c\'è nel database', () => salvaMan({ ...manApp, id: 'MAN-2026-8888' }));
+  assert.equal(await vede('manutenzioni'), manPrima + 2);
+
+  // verifiche
+  const verApp = { id: 'VER-9999', schedaId: creata.id, operatoreId: idOmar, motivo: 'dati_incompleti', assegnataIl: '2026-12-26', scadenza: '2027-01-20', stato: 'aperta', note: 'Controllare le date' };
+  const chiaveVer = '33333333-4444-4555-8666-777777777777';
+  const verCreata = await salvaVer(verApp, true, chiaveVer);
+  assert.match(verCreata.id, /^VER-\d{4}$/);
+  assert.notEqual(verCreata.id, verApp.id);
+  assert.deepEqual(verCreata, { ...verApp, id: verCreata.id });
+  assert.equal((await salvaVer(verApp, true, chiaveVer)).id, verCreata.id);
+  assert.equal(await vede('verifiche'), verPrima + 1);
+  const completata = await salvaVer({ ...verCreata, stato: 'completata', completataIl: '2027-01-12', esito: 'corretta', noteEsito: 'Date corrette' });
+  assert.deepEqual([completata.stato, completata.esito, completata.noteEsito, completata.completataIl], ['completata', 'corretta', 'Date corrette', '2027-01-12']);
+  const cambioVer = await ultima('verifiche', verCreata.id);
+  assert.deepEqual([cambioVer.utente, cambioVer.operazione, cambioVer.dopo.stato, cambioVer.dopo.esito], ['Omar Operatore', 'modifica', 'completata', 'corretta']);
+  const righeVer = await righeNelRegistro(omar);
+  assert.deepEqual(await salvaVer(completata), completata);
+  assert.equal(await righeNelRegistro(omar), righeVer);
+  assert.deepEqual((await chiama('select leggi_censimento() as r')).verifiche.find((x) => x.id === verCreata.id), completata);
+  ok(`una verifica nuova riceve il codice dal database (${verCreata.id}), mandata due volte resta una sola, si completa e si rilegge uguale`);
+  await rifiuta('una verifica completata senza esito', 'verifiche_completata', () => salvaVer({ ...verCreata, stato: 'completata', completataIl: '2027-01-12' }));
+  await rifiuta('una verifica con un motivo che non esiste', 'verifiche_motivo_fkey', () => salvaVer({ ...verApp, motivo: 'inventato' }, true));
+  await rifiuta('salvare una verifica che nel database non c\'è', 'non c\'è nel database', () => salvaVer({ ...verApp, id: 'VER-8888' }));
+  assert.equal(await vede('verifiche'), verPrima + 1);
+
+  await come(ester);
+  await rifiuta('salvare una manutenzione con un account non abilitato', 'non è abilitato', () => salvaMan(risolta));
+  await rifiuta('salvare una verifica con un account non abilitato', 'non è abilitato', () => salvaVer(completata));
+  await come(null);
+  await rifiuta('salvare una manutenzione senza login', 'permission denied', () => salvaMan(risolta));
+  await rifiuta('salvare una verifica senza login', 'permission denied', () => salvaVer(completata));
 
   // si rimette a posto: i defunti di prova se ne vanno con un salvataggio
   await come(omar);
