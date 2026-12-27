@@ -79,6 +79,8 @@ export interface Operatore {
   colore: string;
   /** un operatore non si cancella: si disattiva */
   attivo: boolean;
+  /** con i dati nel database: ha già un account con cui entrare. Lo dice il database, da qui non si cambia. */
+  account?: boolean;
 }
 
 export interface Defunto {

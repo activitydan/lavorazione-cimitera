@@ -53,9 +53,19 @@ export function AmministrazionePage() {
 function ModaleOperatore({ o, onChiudi }: { o?: Operatore; onChiudi: () => void }) {
   const [b, setB] = useState<Operatore>(() => o ?? { id: `op-${Date.now().toString(36)}`, nome: '', ruolo: 'Operatore', telefono: '', email: '', colore: COLORI[Math.floor(Math.random() * COLORI.length)], attivo: true });
   const set = (p: Partial<Operatore>) => setB((x) => ({ ...x, ...p }));
+  // con i dati nel database l'email è quella con cui la persona entra
+  const nelDatabase = useStore((s) => s.fonte === 'database');
+  const io = useStore((s) => s.sessione?.account?.id);
+  const operatori = useStore((s) => s.db.operatori);
   const salva = () => {
     if (!b.nome.trim()) return toast('Inserisci il nome', 'errore');
-    salvaOperatore({ ...b, nome: b.nome.trim() });
+    const email = b.email.trim();
+    if (nelDatabase) {
+      if (!/^[^@\s]+@[^@\s]+$/.test(email)) return toast('Inserisci un\'email valida: è quella con cui la persona entra', 'errore');
+      if (operatori.some((x) => x.id !== b.id && x.email.trim().toLowerCase() === email.toLowerCase())) return toast('C\'è già una persona con questa email', 'errore');
+      if (o && o.id === io && (b.ruolo !== 'Amministratore' || !b.attivo)) return toast('Non puoi disattivarti né toglierti il ruolo di amministratore: lo fa un altro amministratore', 'errore');
+    }
+    salvaOperatore({ ...b, nome: b.nome.trim(), email: nelDatabase ? email : b.email });
     toast('Operatore salvato');
     onChiudi();
   };
@@ -71,7 +81,9 @@ function ModaleOperatore({ o, onChiudi }: { o?: Operatore; onChiudi: () => void 
           <Switch on={b.attivo} onChange={(v) => set({ attivo: v })} label="Operatore attivo" />
         </Field>
         <Field label="Telefono"><input className="input" value={b.telefono} onChange={(e) => set({ telefono: e.target.value })} /></Field>
-        <Field label="Email"><input className="input" type="email" value={b.email} onChange={(e) => set({ email: e.target.value })} /></Field>
+        <Field label="Email" hint={!nelDatabase ? undefined : o?.account ? 'Ha già un account con questa email: non si cambia.' : 'Con questa email la persona entra in CimiTera, quando avrà il suo account.'}>
+          <input className="input" type="email" value={b.email} disabled={nelDatabase && !!o?.account} onChange={(e) => set({ email: e.target.value })} />
+        </Field>
         <Field label="Colore sulla mappa" className="span-2">
           <div className="row row--wrap gap-4">{COLORI.map((c) => <button key={c} type="button" className={`swatch ${b.colore === c ? 'is-on' : ''}`} style={{ background: c }} onClick={() => set({ colore: c })} aria-label={c} />)}</div>
         </Field>
@@ -159,6 +171,8 @@ function RigaOperatore({ o, onApri, onModifica, scelto }: { o: Operatore; onApri
   const { db, config, totale } = useCoseDaFare(o.id);
   const quadranti = db.quadranti.filter((q) => q.operatoreId === o.id);
   const alertAperti = alertPersonali(db, config, o.id).filter((a) => !db.alertLetti.includes(a.id)).length;
+  // con i dati nel database: chi è attivo ma non ha ancora un account non può entrare
+  const senzaAccount = useStore((s) => s.fonte === 'database') && o.attivo && o.account === false;
   return (
     <tr className={`clickable ${scelto ? 'is-sel' : ''}`} {...attivabile(onApri)}>
       <td><span className="row gap-8"><Avatar nome={o.nome} colore={o.colore} /><b>{o.nome}</b></span></td>
@@ -172,7 +186,10 @@ function RigaOperatore({ o, onApri, onModifica, scelto }: { o: Operatore; onApri
       </td>
       <td className="num">{alertAperti}</td>
       <td className="num">{totale}</td>
-      <td>{o.attivo ? <span className="badge badge--verde badge--sm">Attivo</span> : <span className="badge badge--sm">Non attivo</span>}</td>
+      <td>
+        {o.attivo ? <span className="badge badge--verde badge--sm">Attivo</span> : <span className="badge badge--sm">Non attivo</span>}
+        {senzaAccount && <div className="tiny muted nowrap">Senza account</div>}
+      </td>
       <td onClick={(e) => e.stopPropagation()}><button className="btn btn--xs" onClick={onModifica}><Pencil size={12} />Modifica</button></td>
     </tr>
   );

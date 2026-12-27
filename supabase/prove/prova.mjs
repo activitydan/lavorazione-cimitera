@@ -15,6 +15,7 @@
 // 8. controlla come l'app salva manutenzioni e verifiche
 // 9. controlla come l'app salva le Impostazioni (campi, elenchi e viali)
 // 10. controlla come l'app crea una struttura con i suoi posti e come salva i quadranti
+// 11. controlla come l'app salva le persone (la pagina Operatori)
 //
 // I pacchetti dell'importazione li prepara lo stesso file che usa l'app (src/data/pacchetti.ts).
 
@@ -180,7 +181,7 @@ const idApp = new Map([...utenti].map(([app, id]) => [id, app]));
 const nellApp = (id) => idApp.get(id) ?? id;
 const tradotto = {
   ...letto,
-  operatori: letto.operatori.filter((o) => o.email.endsWith('@demo.invalid')).map((o) => ({ ...o, id: nellApp(o.id), email: demo.operatori.find((x) => x.id === nellApp(o.id)).email })),
+  operatori: letto.operatori.filter((o) => o.email.endsWith('@demo.invalid')).map(({ account: _account, ...o }) => ({ ...o, id: nellApp(o.id), email: demo.operatori.find((x) => x.id === nellApp(o.id)).email })),
   quadranti: letto.quadranti.map((q) => ({ ...q, operatoreId: q.operatoreId ? nellApp(q.operatoreId) : null })),
   schede: letto.schede.map((s) => ({ ...s, rilevatoDa: nellApp(s.rilevatoDa) })),
   manutenzioni: letto.manutenzioni.map((m) => ({ ...m, segnalataDa: nellApp(m.segnalataDa), ...(m.operatoriIds ? { operatoriIds: m.operatoriIds.map(nellApp).sort() } : {}) })),
@@ -944,6 +945,127 @@ try {
   await rifiuta('salvare i quadranti con un account non abilitato', 'solo l\'amministratore', () => salvaQuad([gCambiato]));
   await come(null);
   await rifiuta('salvare i quadranti senza login', 'permission denied', () => salvaQuad([gCambiato]));
+
+  console.log('\nCome l\'app salva le persone');
+  const salvaUt = (dati) => chiama('select salva_utente($1) as r', [JSON.stringify(dati)]);
+  const persone = async () => (await leggiTutto()).operatori;
+  /** Il rifiuto deve dire all'app anche il perché, con la sua sigla. */
+  const rifiutaCon = async (testo, sigla, azione) => {
+    let errore = null;
+    try {
+      await azione();
+    } catch (e) {
+      errore = e;
+    }
+    assert.ok(errore, `Doveva essere rifiutato: ${testo}`);
+    assert.equal(errore.hint, sigla, `${testo}: rifiutato per un altro motivo (${errore.message})`);
+    ok(`rifiutato: ${testo}`);
+  };
+  await come(anna);
+  const personePrima = await persone();
+  const regU = await righeNelRegistro(anna);
+  const annaApp = personePrima.find((p) => p.id === idAnna);
+  const omarApp = personePrima.find((p) => p.id === idOmar);
+  assert.deepEqual([annaApp.ruolo, annaApp.account, omarApp.ruolo, omarApp.account], ['Amministratore', true, 'Operatore', true]);
+  assert.ok(personePrima.some((p) => p.account === false));
+  ok('di ogni persona l\'app sa se ha già un account con cui entrare');
+  for (const p of personePrima) assert.deepEqual(await salvaUt(p), p);
+  assert.equal(await righeNelRegistro(anna), regU);
+  ok(`salvare le ${personePrima.length} persone senza cambiare niente le restituisce uguali e non scrive nel registro`);
+
+  // una persona nuova: l'id lo sceglie l'app
+  const lia = { id: '6f1c2b1e-0c0a-4a55-9d53-0b7f1c2d3e4f', nome: '  Lia Nuova ', ruolo: 'Operatore', telefono: ' 0932 000000 ', email: ' Lia@Esempio.it ', colore: '#8E5BB5', attivo: true };
+  const liaAttesa = { ...lia, nome: 'Lia Nuova', telefono: '0932 000000', email: 'Lia@Esempio.it', account: false };
+  assert.deepEqual(await salvaUt(lia), liaAttesa);
+  const personeDopo = await persone();
+  assert.deepEqual(personeDopo.at(-1), liaAttesa);
+  assert.deepEqual(personeDopo.slice(0, -1), personePrima);
+  ok('una persona nuova entra con l\'id scelto dall\'app, senza spazi attorno a nome, email e telefono; le altre non cambiano');
+  assert.deepEqual(await salvaUt(lia), liaAttesa);
+  assert.equal((await persone()).length, personePrima.length + 1);
+  assert.equal(await righeNelRegistro(anna), regU + 1);
+  const dellaNuova = (await voci(anna, 'utenti', lia.id)).at(-1);
+  assert.deepEqual([dellaNuova.operazione, dellaNuova.utente, dellaNuova.dopo.nome], ['inserimento', 'Anna Amministratrice', 'Lia Nuova']);
+  ok('rimandare la stessa persona (risposta persa) non crea un doppione; nel registro una riga sola, a nome dell\'amministratore');
+
+  // la persona non ha ancora un account: quando lo avrà, con quella email, si collega da solo
+  await come(undefined);
+  const accountLia = await account('lia@esempio.it');
+  await come(accountLia);
+  assert.equal(await vede('schede'), await conta('schede'));
+  await rifiuta('la persona nuova, operatore, che aggiunge un\'altra persona', 'solo l\'amministratore', () => salvaUt({ ...lia, id: '11111111-2222-4333-8444-555555555555', email: 'altra@esempio.it' }));
+  await come(anna);
+  assert.equal((await persone()).find((p) => p.id === lia.id).account, true);
+  ok('quando la persona nuova ha un account con quella email entra da operatore e legge i dati, senza altri passaggi');
+
+  // cambiare una persona: nome, telefono tolto, colore, ruolo
+  const liaCambiata = { ...liaAttesa, account: true, nome: 'Lia Nuova Rossi', telefono: '', colore: '#1E8C8C', ruolo: 'Amministratore' };
+  assert.deepEqual(await salvaUt(liaCambiata), liaCambiata);
+  const dellaCambiata = (await voci(anna, 'utenti', lia.id)).at(-1);
+  assert.deepEqual([dellaCambiata.operazione, dellaCambiata.utente, dellaCambiata.prima, dellaCambiata.dopo], ['modifica', 'Anna Amministratrice',
+    { nome: 'Lia Nuova', telefono: '0932 000000', colore: '#8E5BB5', ruolo: 'operatore' },
+    { nome: 'Lia Nuova Rossi', telefono: null, colore: '#1E8C8C', ruolo: 'amministratore' }]);
+  await come(accountLia);
+  assert.equal(await chiama('select privato.amministratore() as r'), true);
+  await come(anna);
+  ok('una persona cambiata torna come l\'ha mandata l\'app; nel registro solo ciò che è cambiato; il ruolo nuovo vale subito');
+
+  // disattivare: la persona resta nell'elenco ma non legge più niente
+  assert.deepEqual(await salvaUt({ ...liaCambiata, attivo: false }), { ...liaCambiata, attivo: false });
+  await come(accountLia);
+  assert.equal(await vede('schede'), 0);
+  await come(anna);
+  assert.equal((await persone()).find((p) => p.id === lia.id).attivo, false);
+  ok('una persona disattivata resta nell\'elenco e non legge più niente');
+
+  // una persona che l'account ce l'ha già quando viene aggiunta
+  await come(undefined);
+  await account('pino@esempio.it');
+  await come(anna);
+  const pino = { id: '0b0e4c0a-7a4e-4f0e-8a44-5c1d2e3f4a5b', nome: 'Pino Pronto', ruolo: 'Operatore', telefono: '', email: 'PINO@esempio.it', colore: '#0A2F55', attivo: true };
+  assert.deepEqual(await salvaUt(pino), { ...pino, account: true });
+  ok('una persona aggiunta con l\'email di un account che c\'è già risulta subito collegata');
+
+  // finché non c'è l'account, l'email si può correggere
+  const rita = { id: '3c9d8e7f-6a5b-4c3d-9e2f-1a0b9c8d7e6f', nome: 'Rita Refuso', ruolo: 'Operatore', telefono: '', email: 'rita@esmpio.it', colore: '#C0487A', attivo: true };
+  assert.deepEqual(await salvaUt(rita), { ...rita, account: false });
+  assert.deepEqual(await salvaUt({ ...rita, email: 'rita@esempio.it' }), { ...rita, email: 'rita@esempio.it', account: false });
+  ok('finché una persona non ha l\'account, la sua email si può correggere');
+
+  // l'amministratore cambia anche se stesso, in ciò che non lo chiude fuori
+  const annaCambiata = { ...annaApp, telefono: '0932 111111', colore: '#E07B22' };
+  assert.deepEqual(await salvaUt(annaCambiata), annaCambiata);
+  ok('l\'amministratore cambia il proprio telefono e il proprio colore');
+
+  const personeBuone = await persone();
+  const regBuono = await righeNelRegistro(anna);
+  const ritaBuona = personeBuone.find((p) => p.id === rita.id);
+  await rifiuta('una persona nuova con l\'email di un\'altra', 'utenti_email_unica', () => salvaUt({ ...rita, id: '22222222-3333-4444-8555-666666666666', email: 'OMAR@esempio.it' }));
+  await rifiuta('una persona cambiata con l\'email di un\'altra', 'utenti_email_unica', () => salvaUt({ ...ritaBuona, email: 'omar@esempio.it' }));
+  await rifiutaCon('cambiare l\'email a chi ha già l\'account', 'email_con_account', () => salvaUt({ ...omarApp, email: 'omar.nuovo@esempio.it' }));
+  await rifiutaCon('un amministratore che si disattiva da solo', 'se_stesso', () => salvaUt({ ...annaCambiata, attivo: false }));
+  await rifiutaCon('un amministratore che si toglie il ruolo da solo', 'se_stesso', () => salvaUt({ ...annaCambiata, ruolo: 'Operatore' }));
+  for (const [cosa, sbagliata] of [
+    ['senza nome', { ...ritaBuona, nome: '  ' }],
+    ['senza email', { ...ritaBuona, email: '' }],
+    ['con un\'email che non è un\'email', { ...ritaBuona, email: 'rita esempio.it' }],
+    ['con un\'email con due chiocciole', { ...ritaBuona, email: 'rita@esempio@it' }],
+    ['con un id che non è quello di una persona', { ...ritaBuona, id: 'op-abc123' }],
+    ['con un ruolo che non esiste', { ...ritaBuona, ruolo: 'Capo' }],
+    ['senza dire se è attiva', { ...ritaBuona, attivo: undefined }],
+    ['che non è una persona', [ritaBuona]],
+  ]) await rifiuta(`una persona ${cosa}`, 'Persona incompleta', () => salvaUt(sbagliata));
+  await rifiuta('amministratore: scrivere a mano l\'account di una persona nuova', 'permission denied',
+    () => db.query('insert into utenti (id, nome, email, account_id) values ($1, $2, $3, $4)', ['33333333-4444-4555-8666-777777777777', 'Finta', 'finta@esempio.it', accountLia]));
+  assert.deepEqual(await persone(), personeBuone);
+  assert.equal(await righeNelRegistro(anna), regBuono);
+  ok('dopo i rifiuti le persone sono come prima e nel registro non c\'è niente di nuovo');
+  await come(omar);
+  await rifiuta('salvare una persona da operatore', 'solo l\'amministratore', () => salvaUt(rita));
+  await come(ester);
+  await rifiuta('salvare una persona con un account non abilitato', 'solo l\'amministratore', () => salvaUt(rita));
+  await come(null);
+  await rifiuta('salvare una persona senza login', 'permission denied', () => salvaUt(rita));
 
   console.log('\nAccessi: un utente disattivato');
   await come(anna);

@@ -742,8 +742,10 @@ export function contaNelPoligono(poly: LatLng[], cimiteroId: string): number {
   return S().db.schede.filter((s) => s.cimiteroId === cimiteroId && puntoNelPoligono([s.lat, s.lng], poly)).length;
 }
 
-export function salvaOperatore(o: Operatore) {
-  const prima = S().db.operatori.find((x) => x.id === o.id);
+export function salvaOperatore(dati: Operatore) {
+  const prima = S().db.operatori.find((x) => x.id === dati.id);
+  // nel database l'id di una persona nuova è un codice unico: lo si sceglie qui, così un salvataggio ripetuto non crea un doppione
+  const o = !prima && S().fonte === 'database' ? { ...dati, id: codiceUnico() } : dati;
   setDb((db) => ({
     operatori: prima ? db.operatori.map((x) => (x.id === o.id ? o : x)) : [...db.operatori, o],
   }));

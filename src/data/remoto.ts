@@ -8,21 +8,22 @@
 //   (funzione "salva_impostazioni"), prima delle righe: le righe ci si appoggiano
 // - i quadranti si salvano tutti insieme, con le schede che per questo cambiano quadrante ("salva_quadranti")
 // - una struttura nuova si salva con la sua scheda e le schede dei suoi posti, tutte insieme ("crea_struttura")
+// - le persone (pagina Operatori) si salvano una alla volta, prima di tutto il resto ("salva_utente")
 // - foto e documenti vanno nell'archivio dei file e si scaricano solo quando servono
 //
 // Sono collegate le schede (con defunti, foto, documenti e storico), le manutenzioni, le verifiche, le Impostazioni,
-// i quadranti e le strutture nuove. Il resto si legge dal database ma non si può ancora cambiare: una modifica
-// viene annullata, e l'app lo dice.
+// i quadranti, le strutture nuove e le persone. Il resto si legge dal database ma non si può ancora cambiare:
+// una modifica viene annullata, e l'app lo dice.
 //
 // L'ingresso dimostrativo non passa da qui: resta com'era, con i dati nel browser.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { CONFIG_DEFAULT, FILTRI_VUOTI, REGOLE_DEFAULT } from '../config/defaults';
+import { CONFIG_DEFAULT, FILTRI_VUOTI, REGOLE_DEFAULT, UFFICIO } from '../config/defaults';
 import { quadranteDi } from '../lib/geo';
 import { cliente } from '../lib/supabase';
 import { pacchettiCensimento, personeDimostrative } from './pacchetti';
-import { DB_VUOTO, VERSIONE_DATI, caricaDemo, codiceUnico, codiciCambiati, configFissa, leggiLocale, toast, useStore } from './store';
-import type { ConfigScheda, Database, Manutenzione, Quadrante, Scheda, Struttura, Verifica, Viale } from './types';
+import { DB_VUOTO, VERSIONE_DATI, caricaDemo, codiceUnico, codiciCambiati, configFissa, entra, leggiLocale, toast, useStore } from './store';
+import type { ConfigScheda, Database, Manutenzione, Operatore, Quadrante, Scheda, Struttura, Verifica, Viale } from './types';
 
 const S = () => useStore.getState();
 const setS = useStore.setState;
@@ -57,7 +58,6 @@ const elenchiDi = (c: Elenchi): Elenchi => ({ sezioni: c.sezioni, campi: c.campi
 const NON_COLLEGATE: [keyof Database, string][] = [
   ['aree', 'aree'],
   ['cimiteri', 'cimiteri'],
-  ['operatori', 'utenti'],
   ['concessioni', 'concessioni'],
   ['utenze', 'lampade votive'],
   ['pratiche', 'operazioni'],
@@ -84,6 +84,8 @@ let impNelDatabase: Impostazioni | null = null;
 let quadrantiNelDatabase: Quadrante[] | null = null;
 /** Le strutture come stanno nel database. Da qui si creano; quelle che ci sono non si cambiano, seguono solo il nome dei viali. */
 let struttureNelDatabase: Struttura[] = [];
+/** Le persone come stanno nel database, per quel che ne sa questa app. */
+let personeNelDatabase: Map<string, Operatore> | null = null;
 /** I file che il database ha già. */
 const fileCaricati = new Set<string>();
 /** Le foto già chieste all'archivio: non si chiedono due volte. */
@@ -133,6 +135,7 @@ function apri(c: Censimento) {
   impNelDatabase = { ...elenchiDi(config), viali: db.viali };
   quadrantiNelDatabase = db.quadranti;
   struttureNelDatabase = db.strutture;
+  personeNelDatabase = new Map(db.operatori.map((o) => [o.id, o]));
   fileCaricati.clear();
   fotoChieste.clear();
   chiaviNuove.clear();
@@ -174,6 +177,7 @@ export async function tornaAiDatiLocali() {
   impNelDatabase = null;
   quadrantiNelDatabase = null;
   struttureNelDatabase = [];
+  personeNelDatabase = null;
   fileCaricati.clear();
   fotoChieste.clear();
   chiaviNuove.clear();
@@ -228,6 +232,11 @@ function nonCollegato(db: Database, config: ConfigScheda): string | null {
       return !n || (n !== t && !uguali(n, t));
     });
     if (toccata) return 'cambiare o eliminare colombari e cappelle';
+  }
+  // le persone si aggiungono e si cambiano; non si tolgono: si disattivano
+  if (db.operatori !== buono.db.operatori && personeNelDatabase) {
+    const rimaste = new Set(db.operatori.map((o) => o.id));
+    for (const id of personeNelDatabase.keys()) if (!rimaste.has(id)) return 'eliminare una persona';
   }
   // dei viali, da Impostazioni, si cambia il nome: il tracciato e il cimitero no
   if (db.viali !== buono.db.viali) {
@@ -472,6 +481,100 @@ function rifiutaImpostazioni(inviate: Impostazioni, errore: { code?: string; mes
     : errore?.code === '23505' ? 'Due voci hanno lo stesso nome: le Impostazioni sono tornate com\'erano'
     : errore?.code === '42501' ? 'Le Impostazioni le cambia solo l\'amministratore: sono tornate com\'erano'
     : 'Il database non ha accettato le Impostazioni: sono tornate com\'erano';
+  toast(cosa, 'errore');
+}
+
+// ---------------------------------------------------------------------------
+// Salvare le persone
+// ---------------------------------------------------------------------------
+
+/** Le persone nuove o cambiate rispetto al database. */
+function personeCambiate(): Operatore[] {
+  const note = personeNelDatabase;
+  if (!note) return [];
+  return S().db.operatori.filter((o) => {
+    const p = note.get(o.id);
+    return !p || (p !== o && !uguali(p, o));
+  });
+}
+
+/** Salva una persona nuova o cambiata. Se l'id non c'è ancora nel database, per lui è una persona nuova. */
+async function salvaPersona(inviata: Operatore): Promise<'ok' | 'rete' | 'rifiutata'> {
+  let c: SupabaseClient;
+  try {
+    c = await cliente();
+  } catch {
+    return 'rete';
+  }
+  let risposta;
+  try {
+    risposta = await c.rpc('salva_utente', { dati: inviata });
+  } catch {
+    return 'rete';
+  }
+  if (risposta.error || !risposta.data) {
+    if (diRete(risposta.status, risposta.error)) return 'rete';
+    rifiutaPersona(inviata, risposta.error);
+    return 'rifiutata';
+  }
+  adottaPersona(inviata, risposta.data as Operatore);
+  return 'ok';
+}
+
+/**
+ * Di un documento il database dice chi l'ha caricato con il nome che la persona ha adesso: se una persona cambia
+ * nome, lo cambia anche lì. Se quel nome ce l'ha anche un'altra persona non si può sapere di chi sono i documenti:
+ * restano come sono, e il nome giusto arriva alla prossima lettura.
+ */
+function seguiNome(prima: string, dopo: string) {
+  const segui = (x: Scheda): Scheda =>
+    x.documenti?.some((d) => d.caricatoDa === prima) ? { ...x, documenti: x.documenti.map((d) => (d.caricatoDa === prima ? { ...d, caricatoDa: dopo } : d)) } : x;
+  for (const [id, d] of [...nelDatabase.schede]) {
+    const n = segui(d);
+    if (n !== d) nelDatabase.schede.set(id, n);
+  }
+  scriviDb((db) => ({
+    ...db,
+    schede: conRighe(db.schede, (x) => {
+      const n = segui(x);
+      if (n === x) return x;
+      const d = nelDatabase.schede.get(x.id);
+      return d && uguali(n, d) ? d : n;
+    }),
+  }));
+}
+
+/** La persona salvata prende il posto di quella dell'app, se intanto non è stata cambiata ancora. */
+function adottaPersona(inviata: Operatore, salvata: Operatore) {
+  const prima = personeNelDatabase?.get(salvata.id);
+  const omonimi = prima ? [...(personeNelDatabase?.values() ?? [])].some((p) => p.id !== prima.id && p.nome === prima.nome) : true;
+  if (prima && prima.nome !== salvata.nome && !omonimi && prima.nome !== UFFICIO) seguiNome(prima.nome, salvata.nome);
+  personeNelDatabase?.set(salvata.id, salvata);
+  scriviDb((db) => ({ ...db, operatori: conRighe(db.operatori, (o) => (o.id === salvata.id && (o === inviata || uguali(o, inviata)) ? salvata : o)) }));
+  // chi ha cambiato il proprio nome o il proprio colore lo vede subito anche accanto al suo nome
+  const { sessione } = S();
+  const io = sessione?.account;
+  if (sessione && io && io.id === salvata.id && (io.nome !== salvata.nome || io.email !== salvata.email || io.colore !== salvata.colore)) {
+    entra({ ...sessione, account: { ...io, nome: salvata.nome, email: salvata.email, colore: salvata.colore } });
+  }
+}
+
+/** Il database non ha accettato la persona: se era nuova si toglie, altrimenti torna com'era. */
+function rifiutaPersona(inviata: Operatore, errore: { code?: string; message?: string; hint?: string } | null) {
+  const prima = personeNelDatabase?.get(inviata.id);
+  scriviDb((db) => ({
+    ...db,
+    operatori: prima ? conRighe(db.operatori, (o) => (o.id === inviata.id ? prima : o)) : db.operatori.filter((o) => o.id !== inviata.id),
+  }));
+  // a chi lavora si dice cosa è successo; il motivo tecnico resta nella console, per chi deve capire perché
+  console.warn(`Persona non accettata dal database: ${errore?.message ?? 'nessuna risposta'}`);
+  const esito = prima ? `la modifica a ${prima.nome} è stata annullata` : `l'aggiunta di ${inviata.nome} è stata annullata`;
+  const cosa =
+    errore?.hint === 'se_stesso' ? 'Non puoi disattivarti né toglierti il ruolo di amministratore: lo fa un altro amministratore'
+    : errore?.hint === 'email_con_account' ? `${prima?.nome ?? inviata.nome} ha già un account con la sua email: non si cambia`
+    : errore?.code === '23505' ? `C'è già una persona con questa email: ${esito}`
+    : errore?.code === '42501' ? `Le persone le cambia solo l'amministratore: ${esito}`
+    : `Il database non ha accettato la persona: ${esito}`;
   toast(cosa, 'errore');
 }
 
@@ -795,12 +898,14 @@ async function salvaTutto() {
   try {
     for (;;) {
       if (S().fonte !== 'database') return;
-      // Prima ciò che si salva tutto insieme, perché le righe ci si appoggiano: le Impostazioni (un viale rinominato,
-      // una categoria nuova), poi i quadranti, poi le strutture nuove con le loro schede.
-      const impostazioni = impostazioniDaSalvare();
-      const quadranti = impostazioni ? null : quadrantiCambiati();
-      const struttura = impostazioni || quadranti ? undefined : struttureNuove()[0];
-      const insieme = impostazioni || !!quadranti || !!struttura;
+      // Prima ciò a cui le righe si appoggiano: le persone (a chi è assegnato un quadrante o una verifica), poi
+      // quello che si salva tutto insieme: le Impostazioni (un viale rinominato, una categoria nuova), i quadranti,
+      // le strutture nuove con le loro schede.
+      const persona = personeCambiate()[0];
+      const impostazioni = persona ? false : impostazioniDaSalvare();
+      const quadranti = persona || impostazioni ? null : quadrantiCambiati();
+      const struttura = persona || impostazioni || quadranti ? undefined : struttureNuove()[0];
+      const insieme = !!persona || impostazioni || !!quadranti || !!struttura;
       const { quante, fare } = insieme ? { quante: Math.max(1, S().remoto.daSalvare), fare: null } : prossima(tronche);
       setS((s) => (s.remoto.daSalvare === quante && !s.remoto.senzaRete ? s : { remoto: { ...s.remoto, daSalvare: quante, senzaRete: false } }));
       if (!insieme && !fare) return;
@@ -811,6 +916,7 @@ async function salvaTutto() {
         return;
       }
       const esito = fare ? await salvaUna(fare, tronche)
+        : persona ? await salvaPersona(persona)
         : impostazioni ? await salvaImpostazioni()
         : quadranti ? await salvaQuadranti(quadranti)
         : await salvaStruttura(struttura!, tronche);
@@ -833,7 +939,7 @@ async function salvaTutto() {
 export async function modificheInSospeso(): Promise<boolean> {
   if (S().fonte !== 'database') return false;
   await salvaTutto();
-  return impostazioniDaSalvare() || !!quadrantiCambiati() || struttureNuove().length > 0 || PARTI.some((parte) => diverse(parte).length > 0);
+  return personeCambiate().length > 0 || impostazioniDaSalvare() || !!quadrantiCambiati() || struttureNuove().length > 0 || PARTI.some((parte) => diverse(parte).length > 0);
 }
 
 /** Un errore di rete (si riprova) oppure un rifiuto del database (si dice a chi lavora)? */
