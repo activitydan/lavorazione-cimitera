@@ -10,6 +10,7 @@
 // - una struttura nuova si salva con la sua scheda e le schede dei suoi posti, tutte insieme ("crea_struttura")
 // - le persone (pagina Operatori) si salvano una alla volta, prima di tutto il resto ("salva_utente")
 // - foto e documenti vanno nell'archivio dei file e si scaricano solo quando servono
+// - il registro delle modifiche si legge a pagine quando l'amministratore apre la sua pagina ("leggi_registro")
 //
 // Sono collegate le schede (con defunti, foto, documenti e storico), le manutenzioni, le verifiche, le Impostazioni,
 // i quadranti, le strutture nuove e le persone. Il resto si legge dal database ma non si può ancora cambiare:
@@ -20,6 +21,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { CONFIG_DEFAULT, FILTRI_VUOTI, REGOLE_DEFAULT, UFFICIO } from '../config/defaults';
 import { quadranteDi } from '../lib/geo';
+import type { PaginaRegistro } from '../lib/registro';
 import { cliente } from '../lib/supabase';
 import { pacchettiCensimento, personeDimostrative } from './pacchetti';
 import { DB_VUOTO, VERSIONE_DATI, caricaDemo, codiceUnico, codiciCambiati, configFissa, entra, leggiLocale, toast, useStore } from './store';
@@ -1206,6 +1208,26 @@ export async function scaricaFile(id: string): Promise<string | null> {
     });
     if (S().fonte === 'database') setS((st) => ({ foto: { ...st.foto, [id]: dataUrl } }));
     return dataUrl;
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Il registro delle modifiche
+// ---------------------------------------------------------------------------
+
+/**
+ * Una pagina del registro, dalla più recente; "primaDi" è l'ultima azione già letta. Lo legge solo l'amministratore.
+ * null = non ci si è riusciti (rete caduta, o il database ha detto di no).
+ */
+export async function leggiRegistro(primaDi?: number): Promise<PaginaRegistro | null> {
+  if (S().fonte !== 'database') return null;
+  try {
+    const c = await cliente();
+    const { data, error } = await c.rpc('leggi_registro', primaDi === undefined ? {} : { prima_di: primaDi });
+    const pagina = data as PaginaRegistro | null;
+    return error || !pagina || !Array.isArray(pagina.azioni) ? null : pagina;
   } catch {
     return null;
   }

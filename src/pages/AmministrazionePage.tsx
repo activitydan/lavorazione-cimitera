@@ -3,12 +3,14 @@ import { Bell, Building2, CalendarDays, ClipboardCheck, ExternalLink, FileClock,
 import { Calendario } from '../components/Calendario';
 import { RegoleDelComune } from '../components/RegoleComune';
 import { Avatar, Field, Modal, Seg, Switch, Tabs } from '../components/ui';
+import { leggiRegistro } from '../data/remoto';
 import { salvaOperatore, toast, useStore } from '../data/store';
 import { alertPersonali, labelLista, useCimitero } from '../data/selectors';
 import { NOMI_OPERAZIONE, salvaAgenzia } from '../data/pratiche';
 import type { AgenziaFunebre, Operatore } from '../data/types';
 import { data, dataOra, nomeCompleto } from '../lib/format';
 import { pdfCartelloQr } from '../lib/pdf';
+import { descriviAzione, type AzioneRegistro } from '../lib/registro';
 import { href, setQuery, useRotta } from '../router';
 import { attivabile } from '../lib/tastiera';
 import { tinta } from '../lib/tinta';
@@ -22,6 +24,8 @@ export function AmministrazionePage() {
   const tab = (rotta.query.get('tab') as Tab) ?? 'operatori';
   const operatori = useStore((s) => s.db.operatori);
   const registro = useStore((s) => s.config.registro);
+  // con i dati nel database il registro si legge solo quando si apre la sua pagina: qui non si sa quanto è lungo
+  const nelDatabase = useStore((s) => s.fonte === 'database');
   const agenzie = useStore((s) => s.db.agenzie);
   return (
     <div className="page">
@@ -35,13 +39,13 @@ export function AmministrazionePage() {
         { id: 'agenzie', label: 'Agenzie funebri', icon: <Building2 size={16} />, count: agenzie.filter((a) => a.attiva).length },
         { id: 'cittadini', label: 'Pagina del cittadino', icon: <QrCode size={16} /> },
         { id: 'regole', label: 'Regole del Comune', icon: <Scale size={16} /> },
-        { id: 'registro', label: 'Registro modifiche', icon: <FileClock size={16} />, count: registro.length },
+        { id: 'registro', label: 'Registro modifiche', icon: <FileClock size={16} />, count: nelDatabase ? undefined : registro.length },
       ]} />
       {tab === 'operatori' && <Operatori />}
       {tab === 'agenzie' && <Agenzie />}
       {tab === 'cittadini' && <PaginaCittadino />}
       {tab === 'regole' && <RegoleDelComune />}
-      {tab === 'registro' && <Registro />}
+      {tab === 'registro' && (nelDatabase ? <RegistroDelDatabase /> : <Registro />)}
     </div>
   );
 }
@@ -354,6 +358,52 @@ function Registro() {
           </div>
         ))}
       </div>
+    </section>
+  );
+}
+
+/**
+ * Il registro di chi è entrato con l'account: quello che il database scrive da solo a ogni modifica.
+ * Una riga per ogni salvataggio, dalla più recente; le più vecchie si chiedono un po' alla volta.
+ */
+function RegistroDelDatabase() {
+  const [azioni, setAzioni] = useState<AzioneRegistro[]>([]);
+  const [altre, setAltre] = useState(false);
+  const [stato, setStato] = useState<'leggo' | 'pronto' | 'errore'>('leggo');
+  const leggi = async (dopo: AzioneRegistro[]) => {
+    setStato('leggo');
+    const pagina = await leggiRegistro(dopo.at(-1)?.id);
+    if (!pagina) return setStato('errore');
+    setAzioni([...dopo, ...pagina.azioni]);
+    setAltre(pagina.altre);
+    setStato('pronto');
+  };
+  // si legge quando la pagina si apre
+  useEffect(() => { void leggi([]); }, []);
+  return (
+    <section className="card">
+      <div className="card__head"><h3>Registro modifiche</h3></div>
+      <div className="list" aria-busy={stato === 'leggo'}>
+        {azioni.length === 0 && stato === 'leggo' && <p className="small muted" style={{ padding: 16 }}>Leggo il registro…</p>}
+        {azioni.length === 0 && stato === 'pronto' && <p className="small muted" style={{ padding: 16 }}>Nessuna modifica ancora.</p>}
+        {azioni.map((a) => (
+          <div key={a.id} className="list-item">
+            <span className="grow"><b className="small">{descriviAzione(a)}</b></span>
+            <span className="tiny muted nowrap">{a.utente} · {dataOra(a.quando)}</span>
+          </div>
+        ))}
+      </div>
+      {stato === 'errore' && (
+        <div className="card__foot row" role="alert">
+          <span className="small grow">Non riesco a leggere il registro: controlla la connessione.</span>
+          <button className="btn btn--sm" onClick={() => void leggi(azioni)}>Riprova</button>
+        </div>
+      )}
+      {stato !== 'errore' && altre && (
+        <div className="card__foot">
+          <button className="btn btn--sm" disabled={stato === 'leggo'} onClick={() => void leggi(azioni)}>Mostra le modifiche più vecchie</button>
+        </div>
+      )}
     </section>
   );
 }

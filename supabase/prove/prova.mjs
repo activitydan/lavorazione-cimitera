@@ -16,6 +16,7 @@
 // 9. controlla come l'app salva le Impostazioni (campi, elenchi e viali)
 // 10. controlla come l'app crea una struttura con i suoi posti e come salva i quadranti
 // 11. controlla come l'app salva le persone (la pagina Operatori)
+// 12. controlla come l'app legge il registro (la pagina Registro): una voce per ogni azione
 //
 // I pacchetti dell'importazione li prepara lo stesso file che usa l'app (src/data/pacchetti.ts).
 
@@ -1066,6 +1067,150 @@ try {
   await rifiuta('salvare una persona con un account non abilitato', 'solo l\'amministratore', () => salvaUt(rita));
   await come(null);
   await rifiuta('salvare una persona senza login', 'permission denied', () => salvaUt(rita));
+
+  console.log('\nCome l\'app legge il registro');
+  const leggiReg = (primaDi = null, quante = null) => chiama('select leggi_registro($1, $2) as r', [primaDi, quante]);
+  // l'orologio del database di prova va a millisecondi: due salvataggi nello stesso millisecondo sarebbero un'azione sola
+  const pausa = () => new Promise((fatto) => setTimeout(fatto, 5));
+  const tuttoIlRegistro = async (aPagine) => {
+    const lette = [];
+    let cursore = null;
+    for (;;) {
+      const pagina = await leggiReg(cursore, aPagine);
+      assert.ok(pagina.azioni.length <= aPagine);
+      // ogni pagina è più vecchia di quella prima: niente righe ripetute, niente giri a vuoto
+      assert.ok(cursore === null || pagina.azioni.every((a) => a.id < cursore), 'Una pagina del registro ripete azioni già lette');
+      lette.push(...pagina.azioni);
+      if (!pagina.altre) return lette;
+      assert.equal(pagina.azioni.length, aPagine);
+      cursore = pagina.azioni.at(-1).id;
+    }
+  };
+  const ultimaAzione = async () => (await leggiReg(null, 1)).azioni[0];
+  const senzaRiga = (v) => ({ ...v, riga: undefined });
+  await come(anna);
+  const regLettura = await righeNelRegistro(anna);
+  const tutte = await tuttoIlRegistro(200);
+  assert.ok(tutte.every((a, i) => i === 0 || a.id < tutte[i - 1].id));
+  assert.ok(tutte.every((a) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(a.quando) && a.utente && a.voci.length > 0));
+  assert.ok(tutte.every((a) => a.voci.reduce((n, v) => n + v.quante, 0) === a.righe));
+  assert.ok(tutte.every((a) => a.voci.every((v) => v.quante === 1 || (v.riga === undefined && v.nome === undefined))));
+  assert.equal(tutte.reduce((n, a) => n + a.righe, 0), regLettura);
+  ok(`il registro si legge tutto, dalla più recente: ${tutte.length} azioni per ${regLettura} righe, nessuna riga persa e nessuna contata due volte`);
+  await come(undefined);
+  const perTipoVero = (await db.query("select coalesce(tabella, '') || '/' || operazione as k, count(*)::int as n from registro_modifiche group by 1 order by 1")).rows.map((r) => [r.k, r.n]);
+  await come(anna);
+  const perTipo = new Map();
+  for (const a of tutte) for (const v of a.voci) perTipo.set(`${v.tabella ?? ''}/${v.operazione}`, (perTipo.get(`${v.tabella ?? ''}/${v.operazione}`) ?? 0) + v.quante);
+  assert.deepEqual([...perTipo].sort((a, b) => a[0].localeCompare(b[0])), [...perTipoVero].sort((a, b) => a[0].localeCompare(b[0])));
+  ok('per ogni tabella e tipo di modifica le voci contano le stesse righe che ci sono nel registro');
+  assert.deepEqual(await tuttoIlRegistro(7), tutte);
+  assert.equal((await leggiReg()).azioni.length, Math.min(50, tutte.length));
+  assert.equal((await leggiReg(null, 0)).azioni.length, 1);
+  assert.equal((await leggiReg(null, 5000)).azioni.length, Math.min(200, tutte.length));
+  assert.deepEqual(await leggiReg(tutte.at(-1).id), { azioni: [], altre: false });
+  ok('a pagine di 7 si legge lo stesso registro; senza dire quante ne arrivano 50, mai più di 200; dopo l\'ultima non c\'è altro');
+  const caricamento = tutte.filter((a) => a.utente === UFFICIO).sort((a, b) => b.righe - a.righe)[0];
+  const schedeCaricate = caricamento.voci.find((v) => v.tabella === 'schede' && v.operazione === 'inserimento');
+  assert.ok(caricamento.righe > 100 && schedeCaricate.quante > 1);
+  assert.deepEqual([schedeCaricate.riga, schedeCaricate.nome, schedeCaricate.scheda], [undefined, undefined, undefined]);
+  const partenzaRegistro = tutte.at(-1);
+  assert.equal(partenzaRegistro.utente, 'Sistema');
+  assert.ok(partenzaRegistro.voci.some((v) => v.operazione === 'nota' && v.quante === 1 && v.descrizione.startsWith('Registro automatico acceso')));
+  ok(`un caricamento di ${caricamento.righe} righe è un'azione sola, con le righe contate per tabella; la più vecchia è l'accensione del registro`);
+
+  // una scheda nuova con un defunto: un'azione sola
+  const { fotoId: _fotoLocale, ...schedaDallApp } = dallApp;
+  await pausa();
+  const perRegistro = await salva({ ...schedaDallApp, id: 'CIM-RAG-999997', note: 'Per il registro', defunti: [{ nome: 'Rita', cognome: 'Registro', sesso: 'F' }], storico: [] }, true);
+  const azNuova = await ultimaAzione();
+  assert.deepEqual([azNuova.utente, azNuova.righe, azNuova.id > tutte[0].id], ['Anna Amministratrice', 2, true]);
+  assert.deepEqual(azNuova.voci.map(senzaRiga), [
+    { tabella: 'schede', operazione: 'inserimento', quante: 1, riga: undefined, scheda: perRegistro.id },
+    { tabella: 'defunti', operazione: 'inserimento', quante: 1, riga: undefined, nome: 'Rita Registro', scheda: perRegistro.id },
+  ]);
+  assert.equal(azNuova.voci[0].riga, perRegistro.id);
+  ok('una scheda nuova con il suo defunto è un\'azione sola: la scheda con il suo codice, il defunto con nome e cognome');
+
+  // una modifica: la nota della scheda e il cognome del defunto
+  await pausa();
+  const perRegistro2 = await salva({ ...perRegistro, note: 'Cambiata', defunti: [{ ...perRegistro.defunti[0], cognome: 'Corretta' }] });
+  const azModifica = await ultimaAzione();
+  assert.equal(azModifica.righe, 2);
+  assert.deepEqual(azModifica.voci.map(senzaRiga), [
+    { tabella: 'schede', operazione: 'modifica', quante: 1, riga: undefined, scheda: perRegistro.id, campi: ['note'] },
+    { tabella: 'defunti', operazione: 'modifica', quante: 1, riga: undefined, nome: 'Rita Corretta', scheda: perRegistro.id, campi: ['cognome'] },
+  ]);
+  ok('di una modifica il registro dice i campi cambiati; il defunto ha il nome di dopo la correzione e la sua scheda, anche se la riga non la nomina');
+
+  // solo un defunto in più: la scheda non cambia, ma la voce dice di quale scheda è
+  await pausa();
+  const perRegistro3 = await salva({ ...perRegistro2, defunti: [...perRegistro2.defunti, { nome: 'Remo', cognome: 'Aggiunto', sesso: 'M' }] });
+  const azDefunto = await ultimaAzione();
+  assert.deepEqual(azDefunto.voci.map(senzaRiga), [{ tabella: 'defunti', operazione: 'inserimento', quante: 1, riga: undefined, nome: 'Remo Aggiunto', scheda: perRegistro.id }]);
+  await pausa();
+  await salva({ ...perRegistro3, defunti: [perRegistro3.defunti[0]] });
+  const azTolto = await ultimaAzione();
+  assert.deepEqual(azTolto.voci.map(senzaRiga), [{ tabella: 'defunti', operazione: 'eliminazione', quante: 1, riga: undefined, nome: 'Remo Aggiunto', scheda: perRegistro.id }]);
+  await pausa();
+  await salva({ ...perRegistro3, defunti: [] });
+  assert.deepEqual((await ultimaAzione()).voci.map(senzaRiga), [{ tabella: 'defunti', operazione: 'eliminazione', quante: 1, riga: undefined, nome: 'Rita Corretta', scheda: perRegistro.id }]);
+  ok('un defunto aggiunto o tolto senza toccare la scheda dice comunque a quale scheda appartiene, con il nome che aveva quando è stato tolto');
+
+  // una segnalazione sulla scheda
+  await pausa();
+  const manRegistro = await salvaMan({ id: 'MAN-2026-9997', schedaId: perRegistro.id, cimiteroId: 'ragusa-centro', categoria: 'pulizia', priorita: 'media', stato: 'aperta', descrizione: 'Per il registro', segnalataDa: 'ufficio', segnalataIl: '2026-12-27' }, true);
+  const azMan = await ultimaAzione();
+  assert.deepEqual(azMan.voci.find((v) => v.tabella === 'manutenzioni'), { tabella: 'manutenzioni', operazione: 'inserimento', quante: 1, riga: manRegistro.id, scheda: perRegistro.id });
+  ok('una segnalazione compare con il suo codice e la scheda a cui si riferisce');
+
+  // una persona: il nome è quello che aveva in quel momento
+  const remo = { id: '7a1c2b1e-0c0a-4a55-9d53-0b7f1c2d3e50', nome: 'Remo Registro', ruolo: 'Operatore', telefono: '', email: 'remo@esempio.it', colore: '#2F6FB3', attivo: true };
+  await pausa();
+  await salvaUt(remo);
+  assert.deepEqual((await ultimaAzione()).voci, [{ tabella: 'utenti', operazione: 'inserimento', quante: 1, riga: remo.id, nome: 'Remo Registro' }]);
+  await pausa();
+  await salvaUt({ ...remo, telefono: '0932 222222' });
+  const azTelefono = await ultimaAzione();
+  assert.deepEqual(azTelefono.voci, [{ tabella: 'utenti', operazione: 'modifica', quante: 1, riga: remo.id, nome: 'Remo Registro', campi: ['telefono'] }]);
+  await pausa();
+  await salvaUt({ ...remo, nome: 'Remo Rinominato', telefono: '0932 222222', ruolo: 'Amministratore' });
+  assert.deepEqual((await ultimaAzione()).voci, [{ tabella: 'utenti', operazione: 'modifica', quante: 1, riga: remo.id, nome: 'Remo Rinominato', campi: ['nome', 'ruolo'] }]);
+  await pausa();
+  await salvaUt({ ...remo, nome: 'Remo Rinominato', telefono: '', ruolo: 'Amministratore' });
+  assert.deepEqual((await ultimaAzione()).voci, [{ tabella: 'utenti', operazione: 'modifica', quante: 1, riga: remo.id, nome: 'Remo Rinominato', campi: ['telefono'] }]);
+  assert.deepEqual((await leggiReg(azTelefono.id + 1, 1)).azioni[0], azTelefono);
+  ok('una persona compare con il nome che aveva in quel momento: prima e dopo che le è stato cambiato');
+
+  // una nota scritta a mano dall'amministratore
+  await pausa();
+  await db.query("insert into registro_modifiche (utente_id, utente, operazione, descrizione) values ($1, 'Anna Amministratrice', 'nota', 'Nota di prova')", [idAnna]);
+  assert.deepEqual((await ultimaAzione()).voci, [{ operazione: 'nota', quante: 1, descrizione: 'Nota di prova' }]);
+  ok('una nota scritta a mano compare con le sue parole');
+
+  // due persone nello stesso istante restano due azioni
+  await come(undefined);
+  await pausa();
+  await db.query("insert into registro_modifiche (utente_id, utente, operazione, descrizione) values ($1, 'Anna Amministratrice', 'nota', 'Insieme: Anna'), ($2, 'Omar Operatore', 'nota', 'Insieme: Omar')", [idAnna, idOmar]);
+  await come(anna);
+  const insieme = (await leggiReg(null, 2)).azioni;
+  assert.deepEqual(insieme.map((a) => [a.utente, a.righe, a.voci]).sort((a, b) => a[0].localeCompare(b[0])), [
+    ['Anna Amministratrice', 1, [{ operazione: 'nota', quante: 1, descrizione: 'Insieme: Anna' }]],
+    ['Omar Operatore', 1, [{ operazione: 'nota', quante: 1, descrizione: 'Insieme: Omar' }]],
+  ]);
+  ok('due persone che scrivono nello stesso istante restano due azioni, ognuna con le sue righe');
+
+  // leggere non scrive, e lo fa solo l'amministratore
+  const regDopoLetture = await righeNelRegistro(anna);
+  await tuttoIlRegistro(50);
+  assert.equal(await righeNelRegistro(anna), regDopoLetture);
+  ok('leggere il registro non ci scrive niente');
+  await come(omar);
+  await rifiuta('leggere il registro da operatore', 'solo l\'amministratore', () => leggiReg());
+  await come(ester);
+  await rifiuta('leggere il registro con un account non abilitato', 'solo l\'amministratore', () => leggiReg());
+  await come(null);
+  await rifiuta('leggere il registro senza login', 'permission denied', () => leggiReg());
 
   console.log('\nAccessi: un utente disattivato');
   await come(anna);
