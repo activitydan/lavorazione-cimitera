@@ -4,6 +4,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { BACKEND, BACKEND_ATTIVO } from '../config/backend';
 
+/** Dove il browser tiene l'accesso con l'account. */
+export const CHIAVE_ACCOUNT = 'cimitera:account';
+
 let pronto: Promise<SupabaseClient> | null = null;
 
 export function cliente(): Promise<SupabaseClient> {
@@ -11,7 +14,7 @@ export function cliente(): Promise<SupabaseClient> {
   pronto ??= import('@supabase/supabase-js')
     .then(({ createClient }) =>
       createClient(BACKEND.url, BACKEND.chiave, {
-        auth: { storageKey: 'cimitera:account', detectSessionInUrl: false },
+        auth: { storageKey: CHIAVE_ACCOUNT, detectSessionInUrl: false },
       }),
     )
     .catch((e) => {

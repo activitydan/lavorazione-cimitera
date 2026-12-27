@@ -85,7 +85,7 @@ function ModaleOperatore({ o, onChiudi }: { o?: Operatore; onChiudi: () => void 
           <Switch on={b.attivo} onChange={(v) => set({ attivo: v })} label="Operatore attivo" />
         </Field>
         <Field label="Telefono"><input className="input" value={b.telefono} onChange={(e) => set({ telefono: e.target.value })} /></Field>
-        <Field label="Email" hint={!nelDatabase ? undefined : o?.account ? 'Ha già un account con questa email: non si cambia.' : 'Con questa email la persona entra in CimiTera, quando avrà il suo account.'}>
+        <Field label="Email" hint={!nelDatabase ? undefined : o?.account ? 'Ha già un account con questa email: non si cambia.' : 'Con questa email la persona entra in CimiTera: la password la sceglie lei, dalla schermata di accesso.'}>
           <input className="input" type="email" value={b.email} disabled={nelDatabase && !!o?.account} onChange={(e) => set({ email: e.target.value })} />
         </Field>
         <Field label="Colore sulla mappa" className="span-2">

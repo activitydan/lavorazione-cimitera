@@ -1,0 +1,16 @@
+<!--
+  CimiTera: l'email con il codice per scegliere la password.
+
+  Su Supabase (Authentication, modelli delle email) va incollata in due modelli:
+  "Confirm sign up" (arriva a chi sceglie la password per la prima volta) e
+  "Magic link or OTP" (arriva a chi ha già un account e l'ha dimenticata).
+  Oggetto di tutti e due: Il tuo codice per CimiTera
+
+  Dentro non ci deve essere nessun link: il codice si scrive nell'app.
+  Supabase lascia cambiare i modelli solo dopo aver configurato un servizio di posta.
+-->
+<h2>CimiTera</h2>
+<p>Il tuo codice per scegliere la password è:</p>
+<p style="font-size: 28px; letter-spacing: 4px;"><strong>{{ .Token }}</strong></p>
+<p>Scrivilo nella schermata di CimiTera da cui l'hai chiesto. Vale per poco tempo e una volta sola.</p>
+<p>Se non l'hai chiesto tu, non fare niente: senza questo codice nessuno può cambiare la tua password.</p>

@@ -3,7 +3,7 @@ import { ArrowLeft, Building2, ChevronRight, ClipboardList, LogIn, Search, Shiel
 import { BACKEND_ATTIVO } from '../config/backend';
 import { UFFICIO } from '../config/defaults';
 import { entra, useStore } from '../data/store';
-import { accedi, type EsitoAccesso } from '../lib/account';
+import { accedi, chiediCodice, lasciaPassword, scegliPassword, type EsitoAccesso, type EsitoCodice, type EsitoPassword } from '../lib/account';
 import { vai } from '../router';
 import { FIRMA, Mark, Wordmark } from './Logo';
 
@@ -11,10 +11,155 @@ type Motivo = Extract<EsitoAccesso, { ok: false }>['motivo'];
 
 const ERRORI: Record<Motivo, string> = {
   credenziali: 'Email o password non corrette. Controlla e riprova.',
-  email_non_confermata: 'L\'email di questo account non è ancora confermata. Apri il messaggio che hai ricevuto e conferma.',
+  email_non_confermata: 'L\'email di questo account non è ancora confermata. Usa «Prima volta o password dimenticata?» per ricevere il codice.',
   non_abilitato: 'Questo account non è abilitato a CimiTera. Chiedi all\'amministratore di aggiungerti agli utenti.',
   rete: 'Non riesco a collegarmi. Controlla la connessione e riprova.',
 };
+
+const ERRORI_CODICE: Record<Extract<EsitoCodice, { ok: false }>['motivo'], string> = {
+  troppe_richieste: 'Hai chiesto troppi codici in poco tempo. Aspetta un minuto e riprova.',
+  posta_non_configurata: 'La posta di CimiTera non è ancora configurata: a questo indirizzo il codice non può partire. Chiedi all\'amministratore.',
+  email_non_valida: 'Questa email non sembra giusta. Controlla e riprova.',
+  non_attivo: 'La scelta della password non è attiva. Chiedi all\'amministratore.',
+  posta: 'Non riesco a mandare l\'email in questo momento. Riprova più tardi.',
+  rete: ERRORI.rete,
+};
+
+const ERRORI_PASSWORD: Record<Extract<EsitoPassword, { ok: false }>['motivo'], string> = {
+  codice: 'Codice sbagliato o scaduto. Controlla, oppure fatti mandare un altro codice.',
+  password_debole: 'Questa password è troppo debole: usane una più lunga, con lettere e numeri.',
+  rete: ERRORI.rete,
+  non_abilitato: 'La password è salvata, ma questo account non è abilitato a CimiTera. Chiedi all\'amministratore di aggiungerti agli utenti.',
+  dati_non_letti: 'La password è salvata, ma non riesco a leggere i dati. Controlla la connessione ed entra con email e password.',
+};
+
+const PASSWORD_MINIMA = 8;
+
+/**
+ * La password la sceglie la persona: un codice mandato alla sua email dimostra che l'email è sua.
+ * Serve la prima volta e quando la password è dimenticata.
+ */
+function CreaPassword({ emailIniziale, indietro }: { emailIniziale: string; indietro: (email: string) => void }) {
+  const [passo, setPasso] = useState<'email' | 'codice' | 'salvata'>('email');
+  const [email, setEmail] = useState(emailIniziale);
+  const [codice, setCodice] = useState('');
+  const [password, setPassword] = useState('');
+  const [mostra, setMostra] = useState(false);
+  // il codice è già stato accettato: resta da salvare la password
+  const [accettato, setAccettato] = useState(false);
+  const [altro, setAltro] = useState(false);
+  const [attesa, setAttesa] = useState(false);
+  const [errore, setErrore] = useState<string | null>(null);
+
+  const chiedi = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (attesa) return;
+    setAttesa(true);
+    setErrore(null);
+    const esito = await chiediCodice(email);
+    setAttesa(false);
+    if (!esito.ok) {
+      setErrore(ERRORI_CODICE[esito.motivo]);
+      return;
+    }
+    setAltro(passo === 'codice');
+    setCodice('');
+    setPasso('codice');
+  };
+
+  const salva = async (e: FormEvent) => {
+    e.preventDefault();
+    if (attesa) return;
+    if (!accettato && codice.replace(/\D/g, '').length < 6) {
+      setErrore(ERRORI_PASSWORD.codice);
+      return;
+    }
+    if (password.length < PASSWORD_MINIMA) {
+      setErrore(`La password deve avere almeno ${PASSWORD_MINIMA} caratteri.`);
+      return;
+    }
+    setAttesa(true);
+    setErrore(null);
+    const esito = await scegliPassword(email, codice, password);
+    if (esito.ok) {
+      vai('/');
+      return;
+    }
+    setAttesa(false);
+    setErrore(ERRORI_PASSWORD[esito.motivo]);
+    if ('accettato' in esito) setAccettato(esito.accettato);
+    else setPasso('salvata');
+  };
+
+  const cambiaEmail = () => {
+    void lasciaPassword();
+    setAccettato(false);
+    setErrore(null);
+    setPassword('');
+    setPasso('email');
+  };
+
+  if (passo === 'salvata') {
+    return (
+      <>
+        <h1 className="entra__titolo">Password salvata</h1>
+        <div className="callout callout--warn" role="alert">{errore}</div>
+        <button className="btn btn--primary btn--block" onClick={() => indietro(email)}>Torna all'accesso</button>
+      </>
+    );
+  }
+
+  if (passo === 'email') {
+    return (
+      <>
+        <h1 className="entra__titolo">Crea la password</h1>
+        <form className="entra__modulo" onSubmit={chiedi}>
+          <div className="field">
+            <label htmlFor="crea-email">Email</label>
+            <input id="crea-email" className="input" type="email" autoComplete="username" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
+          </div>
+          {errore && <div className="callout callout--danger" role="alert">{errore}</div>}
+          <button className="btn btn--primary btn--block" type="submit" disabled={attesa}>{attesa ? 'Invio in corso…' : 'Mandami il codice'}</button>
+        </form>
+        <p className="entra__nota">Vale la prima volta e quando hai dimenticato la password. Ti arriva un codice via email: serve a scegliere la password.</p>
+        <button className="btn btn--ghost btn--sm" onClick={() => indietro(email)}><ArrowLeft size={15} />Indietro</button>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <h1 className="entra__titolo">Scegli la password</h1>
+      <form className="entra__modulo" onSubmit={salva}>
+        {/* chi salva le password nel browser le lega a questa email */}
+        <input type="email" autoComplete="username" value={email} readOnly hidden />
+        {accettato ? (
+          <div className="callout" role="status">Il codice è giusto. Resta da scegliere la password.</div>
+        ) : (
+          <>
+            <div className="callout" role="status">
+              <span>{altro ? 'Ti ho mandato un altro codice a ' : 'Ti ho mandato un codice a '}<b>{email.trim()}</b>{altro ? ': vale solo l\'ultimo.' : '. Scrivilo qui sotto e scegli la password.'}</span>
+            </div>
+            <div className="field">
+              <label htmlFor="crea-codice">Codice</label>
+              <input id="crea-codice" className="input" inputMode="numeric" autoComplete="one-time-code" required autoFocus value={codice} onChange={(e) => setCodice(e.target.value)} />
+            </div>
+          </>
+        )}
+        <div className="field">
+          <label htmlFor="crea-password">Nuova password</label>
+          <input id="crea-password" className="input" type={mostra ? 'text' : 'password'} autoComplete="new-password" required minLength={PASSWORD_MINIMA} value={password} onChange={(e) => setPassword(e.target.value)} />
+          <span className="field__hint">Almeno {PASSWORD_MINIMA} caratteri.</span>
+        </div>
+        <label className="row small"><input className="check" type="checkbox" checked={mostra} onChange={(e) => setMostra(e.target.checked)} />Mostra la password</label>
+        {errore && <div className="callout callout--danger" role="alert">{errore}</div>}
+        <button className="btn btn--primary btn--block" type="submit" disabled={attesa}>{attesa ? 'Salvataggio in corso…' : 'Salva ed entra'}</button>
+      </form>
+      {!accettato && <button className="btn btn--ghost btn--sm" disabled={attesa} onClick={() => void chiedi()}>Manda un altro codice</button>}
+      <button className="btn btn--ghost btn--sm" onClick={cambiaEmail}><ArrowLeft size={15} />Indietro</button>
+    </>
+  );
+}
 
 /** Accesso con email e password: chi può entrare e con quale ruolo lo dice il database. */
 function Accedi({ indietro }: { indietro: () => void }) {
@@ -22,6 +167,7 @@ function Accedi({ indietro }: { indietro: () => void }) {
   const [password, setPassword] = useState('');
   const [attesa, setAttesa] = useState(false);
   const [errore, setErrore] = useState<Motivo | null>(null);
+  const [crea, setCrea] = useState(false);
 
   const invia = async (e: FormEvent) => {
     e.preventDefault();
@@ -36,6 +182,8 @@ function Accedi({ indietro }: { indietro: () => void }) {
     setAttesa(false);
     setErrore(esito.motivo);
   };
+
+  if (crea) return <CreaPassword emailIniziale={email} indietro={(e) => { setEmail(e); setCrea(false); }} />;
 
   return (
     <>
@@ -52,7 +200,8 @@ function Accedi({ indietro }: { indietro: () => void }) {
         {errore && <div className="callout callout--danger" role="alert">{ERRORI[errore]}</div>}
         <button className="btn btn--primary btn--block" type="submit" disabled={attesa}>{attesa ? 'Accesso in corso…' : 'Accedi'}</button>
       </form>
-      <p className="entra__nota">L'account te lo dà l'amministratore. Con l'account lavori sui dati del database.</p>
+      <button className="btn btn--ghost btn--sm" onClick={() => { setErrore(null); setPassword(''); setCrea(true); }}>Prima volta o password dimenticata?</button>
+      <p className="entra__nota">Ti aggiunge l'amministratore, con la tua email. Con l'account lavori sui dati del database.</p>
       <button className="btn btn--ghost btn--sm" onClick={indietro}><ArrowLeft size={15} />Indietro</button>
     </>
   );

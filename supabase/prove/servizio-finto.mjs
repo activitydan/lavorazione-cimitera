@@ -5,7 +5,8 @@
 //
 // Dentro c'è lo stesso database della prova (PostgreSQL in memoria + i file di supabase/migrations):
 // le richieste dell'app arrivano alle funzioni vere, con i permessi veri. Di finto ci sono solo
-// l'accesso (tre account di prova, qui sotto), l'archivio dei file (in memoria) e la rete.
+// l'accesso (gli account di prova, qui sotto), la posta (i codici per scegliere la password non partono:
+// restano qui), l'archivio dei file (in memoria) e la rete.
 // Tutto sparisce quando lo si ferma.
 //
 // Per usarlo, l'app in sviluppo deve puntare qui: nel file .env.development.local (che non va su git)
@@ -16,6 +17,12 @@
 //   POST /finto/rete/giu      le richieste non arrivano più
 //   POST /finto/rete/persa    le richieste arrivano e vengono eseguite, ma la risposta si perde
 //   POST /finto/rete/su       tutto torna a funzionare
+//
+// Per provare la scelta della password:
+//   GET  /finto/posta                  i codici "mandati", dal più vecchio
+//   POST /finto/posta/un-minuto-dopo   come se fosse passato un minuto: si può chiedere un altro codice
+//   POST /finto/posta/un-ora-dopo      come se fosse passata un'ora: i codici sono scaduti
+//   le email che finiscono con @fuori.test sono rifiutate, come fa Supabase finché la posta non è configurata
 //
 // Ascolta solo su questo computer. Non usarlo per niente di vero.
 
@@ -35,6 +42,7 @@ const PERSONE = [
   { email: 'anna@prova.test', nome: 'Anna Amministratrice', ruolo: 'amministratore' },
   { email: 'omar@prova.test', nome: 'Omar Operatore', ruolo: 'operatore' },
   { email: 'ester@prova.test', nome: null }, // ha l'account ma nessuno l'ha abilitata
+  { email: 'nina@prova.test', nome: 'Nina Nuova', ruolo: 'operatore', senzaAccount: true }, // l'amministratore l'ha aggiunta, la password non l'ha ancora scelta
 ];
 
 const db = new PGlite();
@@ -43,10 +51,15 @@ const cartella = join(qui, '..', 'migrations');
 for (const f of readdirSync(cartella).filter((x) => x.endsWith('.sql')).sort()) await db.exec(readFileSync(join(cartella, f), 'utf8'));
 
 const account = new Map(); // email -> id
+const password = new Map(); // email -> password: chi non l'ha ancora scelta non c'è
+const confermati = new Set(); // le email confermate
 for (const p of PERSONE) {
   if (p.nome) await db.query('insert into utenti (nome, ruolo, email) values ($1, $2, $3)', [p.nome, p.ruolo, p.email]);
+  if (p.senzaAccount) continue;
   const { rows } = await db.query('insert into auth.users (email, email_confirmed_at) values ($1, now()) returning id', [p.email]);
   account.set(p.email, rows[0].id);
+  password.set(p.email, PASSWORD_DI_PROVA);
+  confermati.add(p.email);
 }
 
 /** Esegue come chi ha fatto la richiesta: i permessi sono quelli del database, non di questo file. */
@@ -85,6 +98,12 @@ function sessione(email) {
   };
 }
 
+// --- la posta: i codici non partono, restano qui e si leggono da GET /finto/posta ---
+const UN_MINUTO = 60_000; // come Supabase: un codice al minuto per indirizzo
+const UN_ORA = 3_600_000; // e un codice vale un'ora
+const posta = []; // { a, codice }
+const codici = new Map(); // email -> { codice, chiesto, usato }
+
 // --- le risposte, con gli stessi codici di Supabase ---
 const archivio = new Map(); // percorso -> { tipo, bytes }
 const statoDi = (e) => (e.code === '42501' ? 403 : e.code?.startsWith('23') ? 409 : 400);
@@ -103,13 +122,52 @@ async function rispondi(req, corpo) {
       return account.has(email) ? [200, sessione(email)] : [400, { code: 400, error_code: 'refresh_token_not_found', msg: 'Invalid Refresh Token' }];
     }
     const email = String(d.email ?? '').toLowerCase();
-    if (!account.has(email) || d.password !== PASSWORD_DI_PROVA) return [400, { code: 400, error_code: 'invalid_credentials', msg: 'Invalid login credentials' }];
+    if (!account.has(email) || password.get(email) !== d.password) return [400, { code: 400, error_code: 'invalid_credentials', msg: 'Invalid login credentials' }];
+    if (!confermati.has(email)) return [400, { code: 400, error_code: 'email_not_confirmed', msg: 'Email not confirmed' }];
     return [200, sessione(email)];
   }
   if (percorso === '/auth/v1/logout') return [204, null];
   if (percorso === '/auth/v1/user') {
     const email = [...account].find(([, id]) => id === chi)?.[0];
-    return email ? [200, sessione(email).user] : [401, { code: 401, error_code: 'bad_jwt', msg: 'invalid JWT' }];
+    if (!email) return [401, { code: 401, error_code: 'bad_jwt', msg: 'invalid JWT' }];
+    if (req.method === 'PUT') {
+      const nuova = String(json().password ?? '');
+      // sotto i 6 caratteri come Supabase; le sole cifre sono rifiutate per provare una regola più severa
+      if (nuova.length < 6 || /^\d+$/.test(nuova)) return [422, { code: 422, error_code: 'weak_password', msg: 'Password should be at least 6 characters.', weak_password: { reasons: ['length'] } }];
+      if (password.get(email) === nuova) return [422, { code: 422, error_code: 'same_password', msg: 'New password should be different from the old password.' }];
+      password.set(email, nuova);
+    }
+    return [200, sessione(email).user];
+  }
+  if (percorso === '/auth/v1/otp') {
+    const d = json();
+    const email = String(d.email ?? '').trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+$/.test(email)) return [400, { code: 400, error_code: 'validation_failed', msg: 'Unable to validate email address: invalid format' }];
+    // come la posta di prova di Supabase, che scrive solo a chi gestisce il progetto
+    if (email.endsWith('@fuori.test')) return [400, { code: 400, error_code: 'email_address_not_authorized', msg: 'Email address not authorized' }];
+    const ultimo = codici.get(email);
+    if (ultimo && Date.now() - ultimo.chiesto < UN_MINUTO) return [429, { code: 429, error_code: 'over_email_send_rate_limit', msg: 'For security purposes, you can only request this after 60 seconds.' }];
+    if (!account.has(email)) {
+      if (d.create_user === false) return [422, { code: 422, error_code: 'otp_disabled', msg: 'Signups not allowed for otp' }];
+      // chi non ha ancora l'account lo riceve adesso, non confermato
+      const { rows } = await db.query('insert into auth.users (email) values ($1) returning id', [email]);
+      account.set(email, rows[0].id);
+    }
+    const codice = String(Math.floor(Math.random() * 1_000_000)).padStart(6, '0');
+    codici.set(email, { codice, chiesto: Date.now(), usato: false });
+    posta.push({ a: email, codice });
+    return [200, {}];
+  }
+  if (percorso === '/auth/v1/verify') {
+    const d = json();
+    const email = String(d.email ?? '').trim().toLowerCase();
+    const atteso = codici.get(email);
+    if (d.type !== 'email' || !atteso || atteso.usato || atteso.codice !== String(d.token) || Date.now() - atteso.chiesto > UN_ORA) return [403, { code: 403, error_code: 'otp_expired', msg: 'Token has expired or is invalid' }];
+    atteso.usato = true;
+    // l'email è confermata: il database collega l'account alla persona, se l'amministratore l'ha aggiunta
+    await db.query('update auth.users set email_confirmed_at = coalesce(email_confirmed_at, now()) where id = $1', [account.get(email)]);
+    confermati.add(email);
+    return [200, sessione(email)];
   }
 
   try {
@@ -190,6 +248,12 @@ createServer((req, res) => {
       console.log(`rete: ${rete}`);
       return res.writeHead(200, { ...comuni, 'content-type': 'application/json' }).end(JSON.stringify({ rete }));
     }
+    if (req.url === '/finto/posta') return res.writeHead(200, { ...comuni, 'content-type': 'application/json' }).end(JSON.stringify(posta));
+    if (req.url === '/finto/posta/un-minuto-dopo' || req.url === '/finto/posta/un-ora-dopo') {
+      const salto = req.url.endsWith('ora-dopo') ? UN_ORA + 1000 : UN_MINUTO;
+      for (const c of codici.values()) c.chiesto -= salto;
+      return res.writeHead(200, { ...comuni, 'content-type': 'application/json' }).end(JSON.stringify({ salto }));
+    }
     if (rete === 'giu') return req.socket.destroy();
     let esito;
     try {
@@ -209,5 +273,6 @@ createServer((req, res) => {
   });
 }).listen(PORTA, '127.0.0.1', () => {
   console.log(`Supabase finto in ascolto su http://localhost:${PORTA}${process.argv.includes('--dati') ? ' (con i dati dimostrativi)' : ' (database vuoto)'}`);
-  console.log(`Account di prova: ${PERSONE.map((p) => p.email).join(', ')}. La password è scritta in questo file.`);
+  console.log(`Account di prova: ${PERSONE.filter((p) => !p.senzaAccount).map((p) => p.email).join(', ')}. La password è scritta in questo file.`);
+  console.log(`Senza account: ${PERSONE.filter((p) => p.senzaAccount).map((p) => p.email).join(', ')}. I codici per scegliere la password si leggono da GET /finto/posta.`);
 });
