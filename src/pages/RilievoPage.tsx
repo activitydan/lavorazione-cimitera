@@ -6,7 +6,7 @@ import { InputCampo } from '../components/scheda/Campi';
 import { ScegliFoto } from '../components/scheda/Media';
 import { EditorDefunti } from '../components/scheda/SchedaForm';
 import { Dot, Field, Icona, Seg, Switch } from '../components/ui';
-import { aggiornaScheda, aggiungiFoto, apriParete, creaScheda, creaStruttura, firmaCorrente, loculiPerStruttura, prossimoId, toast, useStore } from '../data/store';
+import { aggiornaScheda, aggiungiFoto, apriParete, codiceAttuale, creaScheda, creaStruttura, firmaCorrente, loculiPerStruttura, prossimoId, segnoCodici, toast, useStore } from '../data/store';
 import { campiPer, descrizioneScheda, statoDef, tipologiaDef, useCimitero, useDatiCimitero } from '../data/selectors';
 import type { Defunto, Faccia, LatLng, Scheda, Struttura, ValoreCampo } from '../data/types';
 import { NOMI_STRUTTURA, TIPOLOGIA_STRUTTURA } from '../config/defaults';
@@ -77,6 +77,8 @@ export function RilievoPage() {
   const [str, setStr] = useState('');
   const [cella, setCella] = useState({ faccia: 0, fila: 1, colonna: 1 });
   const [salvata, setSalvata] = useState<Scheda | null>(null);
+  // con l'account il database può dare alla scheda un codice diverso da quello provvisorio: la schermata lo segue
+  const segno = useRef(0);
   const [salvando, setSalvando] = useState(false);
   // ultima lettura della lapide, anche se l'operatore non ha ancora premuto "Usa questi dati"
   const esitoFoto = useRef<EsitoLettura | null>(null);
@@ -154,6 +156,7 @@ export function RilievoPage() {
       const st = creaStruttura({ cimiteroId: cim.id, tipo: tipoStruttura, nome: b.nomeManufatto.trim(), lat: b.pos[0], lng: b.pos[1], facce: b.facce, viale, quadranteId: q?.id ?? null });
       const s = useStore.getState().db.schede.find((x) => x.id === st.schedaId)!;
       aggiornaScheda(s.id, { fotoId, stato: b.stato, campi: { ...s.campi, ...b.campi } }, 'Dati del rilievo sul campo');
+      segno.current = segnoCodici();
       setSalvata(s);
     } else {
       const defunti = b.stato === 'libero' ? [] : b.defunti.filter((d) => d.cognome.trim() || d.nome.trim());
@@ -164,30 +167,33 @@ export function RilievoPage() {
         rilevatoDa: firmaCorrente(), area: b.area || undefined, numeroPosto: b.numeroPosto || undefined, note: b.note || undefined, epigrafe: (defunti.length && b.epigrafe.trim()) || undefined, fotoId,
       });
       if (b.daFoto && defunti.length) aggiornaScheda(s.id, {}, 'Anagrafica letta dalla foto della lapide e controllata');
+      segno.current = segnoCodici();
       setSalvata(s);
     }
     toast('Scheda salvata');
   };
 
-  if (salvata)
+  if (salvata) {
+    const vista = db.schede.find((x) => x.id === codiceAttuale(salvata.id, segno.current)) ?? salvata;
     return (
       <div className="page rilievo">
         <div className="card rilievo__ok">
           <CheckCircle2 size={44} color="#3F9A3C" />
           <h1>Scheda salvata</h1>
           <div className="qr-big">
-            <div className="qr-big__id">{salvata.id}</div>
-            <div className="muted">{descrizioneScheda(salvata)} · {salvata.viale}</div>
+            <div className="qr-big__id">{vista.id}</div>
+            <div className="muted">{descrizioneScheda(vista)} · {vista.viale}</div>
           </div>
           <div className="row gap-8 row--wrap" style={{ justifyContent: 'center' }}>
             <button className="btn btn--success btn--lg" onClick={() => { const p = b.pos; esitoFoto.current = null; setB({ ...iniziale(), pos: p }); setPasso(0); setSalvata(null); }}><Plus size={18} />Rilievo successivo</button>
-            <button className="btn btn--lg" onClick={() => mostraSullaMappa(salvata.id)}><MapPin size={18} />Vedi sulla mappa</button>
-            {salvata.strutturaId && <button className="btn btn--lg" onClick={() => apriParete(salvata.strutturaId!)}><Grid3x3 size={18} />Griglia a parete</button>}
+            <button className="btn btn--lg" onClick={() => mostraSullaMappa(vista.id)}><MapPin size={18} />Vedi sulla mappa</button>
+            {vista.strutturaId && <button className="btn btn--lg" onClick={() => apriParete(vista.strutturaId!)}><Grid3x3 size={18} />Griglia a parete</button>}
           </div>
           <p className="small muted">Il rilievo successivo riparte da questa posizione, come sul campo.</p>
         </div>
       </div>
     );
+  }
 
   return (
     <div className="page rilievo">

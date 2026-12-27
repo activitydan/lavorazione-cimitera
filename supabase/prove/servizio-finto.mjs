@@ -132,6 +132,8 @@ async function rispondi(req, corpo) {
         salva_manutenzione: ['select salva_manutenzione($1, $2, $3) as r', [d.dati, d.nuova ?? false, d.chiave ?? null]],
         salva_verifica: ['select salva_verifica($1, $2, $3) as r', [d.dati, d.nuova ?? false, d.chiave ?? null]],
         salva_impostazioni: ['select salva_impostazioni($1, $2) as r', [d.dati, d.tolti ?? {}]],
+        salva_quadranti: ['select salva_quadranti($1, $2, $3) as r', [JSON.stringify(d.dati ?? null), JSON.stringify(d.tolti ?? []), JSON.stringify(d.spostate ?? {})]],
+        crea_struttura: ['select crea_struttura($1, $2, $3) as r', [JSON.stringify(d.dati ?? null), JSON.stringify(d.nuove ?? null), d.chiave ?? null]],
         importa_censimento: ['select importa_censimento($1) as r', [d.dati]],
       };
       const chiamata = chiamate[percorso.slice('/rest/v1/rpc/'.length)];

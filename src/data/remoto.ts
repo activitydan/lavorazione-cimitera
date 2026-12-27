@@ -6,19 +6,23 @@
 //   (funzioni "salva_scheda", "salva_manutenzione", "salva_verifica")
 // - le Impostazioni (campi e sezioni della scheda, categorie, motivi, viali) si salvano tutte insieme
 //   (funzione "salva_impostazioni"), prima delle righe: le righe ci si appoggiano
+// - i quadranti si salvano tutti insieme, con le schede che per questo cambiano quadrante ("salva_quadranti")
+// - una struttura nuova si salva con la sua scheda e le schede dei suoi posti, tutte insieme ("crea_struttura")
 // - foto e documenti vanno nell'archivio dei file e si scaricano solo quando servono
 //
-// Sono collegate le schede (con defunti, foto, documenti e storico), le manutenzioni, le verifiche e le Impostazioni.
-// Il resto si legge dal database ma non si può ancora cambiare: una modifica viene annullata, e l'app lo dice.
+// Sono collegate le schede (con defunti, foto, documenti e storico), le manutenzioni, le verifiche, le Impostazioni,
+// i quadranti e le strutture nuove. Il resto si legge dal database ma non si può ancora cambiare: una modifica
+// viene annullata, e l'app lo dice.
 //
 // L'ingresso dimostrativo non passa da qui: resta com'era, con i dati nel browser.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { CONFIG_DEFAULT, FILTRI_VUOTI, REGOLE_DEFAULT } from '../config/defaults';
+import { quadranteDi } from '../lib/geo';
 import { cliente } from '../lib/supabase';
 import { pacchettiCensimento, personeDimostrative } from './pacchetti';
-import { DB_VUOTO, VERSIONE_DATI, caricaDemo, codiceUnico, configFissa, leggiLocale, toast, useStore } from './store';
-import type { ConfigScheda, Database, Manutenzione, Scheda, Struttura, Verifica, Viale } from './types';
+import { DB_VUOTO, VERSIONE_DATI, caricaDemo, codiceUnico, codiciCambiati, configFissa, leggiLocale, toast, useStore } from './store';
+import type { ConfigScheda, Database, Manutenzione, Quadrante, Scheda, Struttura, Verifica, Viale } from './types';
 
 const S = () => useStore.getState();
 const setS = useStore.setState;
@@ -51,8 +55,6 @@ const elenchiDi = (c: Elenchi): Elenchi => ({ sezioni: c.sezioni, campi: c.campi
 
 /** Le parti che si leggono dal database ma non si possono ancora cambiare, con il nome da dire a chi ci prova. */
 const NON_COLLEGATE: [keyof Database, string][] = [
-  ['strutture', 'colombari e cappelle'],
-  ['quadranti', 'quadranti'],
   ['aree', 'aree'],
   ['cimiteri', 'cimiteri'],
   ['operatori', 'utenti'],
@@ -78,13 +80,15 @@ const righeDi = (db: Database, parte: Parte) => db[parte] as Riga[];
 const mappaDi = (parte: Parte) => nelDatabase[parte] as Map<string, Riga>;
 /** Le Impostazioni come stanno nel database, per quel che ne sa questa app. */
 let impNelDatabase: Impostazioni | null = null;
-/** Le strutture come stanno nel database: da qui non si cambiano, seguono solo il nome dei viali. */
+/** I quadranti come stanno nel database, per quel che ne sa questa app. */
+let quadrantiNelDatabase: Quadrante[] | null = null;
+/** Le strutture come stanno nel database. Da qui si creano; quelle che ci sono non si cambiano, seguono solo il nome dei viali. */
 let struttureNelDatabase: Struttura[] = [];
 /** I file che il database ha già. */
 const fileCaricati = new Set<string>();
 /** Le foto già chieste all'archivio: non si chiedono due volte. */
 const fotoChieste = new Set<string>();
-/** La chiave di ogni riga nuova non ancora salvata ("parte:codice"): se il salvataggio va ripetuto, il database non crea un doppione. */
+/** La chiave di ogni riga o struttura nuova non ancora salvata ("parte:codice"): se il salvataggio va ripetuto, il database non crea un doppione. */
 const chiaviNuove = new Map<string, string>();
 
 let inAscolto = false;
@@ -127,6 +131,7 @@ function apri(c: Censimento) {
     verifiche: new Map(db.verifiche.map((x) => [x.id, x])),
   };
   impNelDatabase = { ...elenchiDi(config), viali: db.viali };
+  quadrantiNelDatabase = db.quadranti;
   struttureNelDatabase = db.strutture;
   fileCaricati.clear();
   fotoChieste.clear();
@@ -167,6 +172,7 @@ export async function tornaAiDatiLocali() {
   buono = null;
   nelDatabase = niente();
   impNelDatabase = null;
+  quadrantiNelDatabase = null;
   struttureNelDatabase = [];
   fileCaricati.clear();
   fotoChieste.clear();
@@ -211,10 +217,17 @@ function ascolta() {
 function nonCollegato(db: Database, config: ConfigScheda): string | null {
   if (!buono) return null;
   for (const [chiave, nome] of NON_COLLEGATE) {
-    if (db[chiave] === buono.db[chiave]) continue;
-    // le strutture seguono il nome dei viali: un viale rinominato non è una modifica alle strutture
-    const prima = chiave === 'strutture' ? conViali(buono.db.strutture, rinomine(buono.db.viali, db.viali)) : buono.db[chiave];
-    if (!uguali(db[chiave], prima)) return nome;
+    if (db[chiave] !== buono.db[chiave] && !uguali(db[chiave], buono.db[chiave])) return nome;
+  }
+  // Le strutture si creano. Quelle che ci sono non si cambiano e non si tolgono; seguono solo il nome dei viali:
+  // un viale rinominato non è una modifica alle strutture.
+  if (db.strutture !== buono.db.strutture) {
+    const ora = new Map(db.strutture.map((t) => [t.id, t]));
+    const toccata = conViali(buono.db.strutture, rinomine(buono.db.viali, db.viali)).some((t) => {
+      const n = ora.get(t.id);
+      return !n || (n !== t && !uguali(n, t));
+    });
+    if (toccata) return 'cambiare o eliminare colombari e cappelle';
   }
   // dei viali, da Impostazioni, si cambia il nome: il tracciato e il cimitero no
   if (db.viali !== buono.db.viali) {
@@ -441,8 +454,15 @@ function rifiutaImpostazioni(inviate: Impostazioni, errore: { code?: string; mes
     }
     return n;
   };
+  const note = new Set(struttureNelDatabase.map((t) => t.id));
   scrivi(({ db, config }) => ({
-    db: { ...db, viali: prima.viali, schede: conRighe(db.schede, rimetti), strutture: struttureNelDatabase },
+    db: {
+      ...db,
+      viali: prima.viali,
+      schede: conRighe(db.schede, rimetti),
+      // le strutture del database tornano com'erano; quelle nuove, non ancora salvate, restano
+      strutture: [...struttureNelDatabase, ...conViali(db.strutture.filter((t) => !note.has(t.id)), indietro)],
+    },
     config: { ...config, ...elenchiDi(prima) },
   }));
   // a chi lavora si dice cosa è successo; il motivo tecnico resta nella console, per chi deve capire perché
@@ -453,6 +473,245 @@ function rifiutaImpostazioni(inviate: Impostazioni, errore: { code?: string; mes
     : errore?.code === '42501' ? 'Le Impostazioni le cambia solo l\'amministratore: sono tornate com\'erano'
     : 'Il database non ha accettato le Impostazioni: sono tornate com\'erano';
   toast(cosa, 'errore');
+}
+
+// ---------------------------------------------------------------------------
+// Salvare i quadranti
+// ---------------------------------------------------------------------------
+
+/** I quadranti cambiati rispetto al database: quelli nuovi o diversi, e i codici di quelli tolti. */
+function quadrantiCambiati(): { dati: Quadrante[]; tolti: string[] } | null {
+  const ora = S().db.quadranti;
+  if (!quadrantiNelDatabase || ora === quadrantiNelDatabase) return null;
+  const prima = new Map(quadrantiNelDatabase.map((q) => [q.id, q]));
+  const dati = ora.filter((q) => {
+    const p = prima.get(q.id);
+    return !p || (p !== q && !uguali(p, q));
+  });
+  // si elimina solo ciò che questa app sapeva esserci e ora non ha più: i quadranti aggiunti da un collega restano
+  const rimasti = new Set(ora.map((q) => q.id));
+  const tolti = quadrantiNelDatabase.filter((q) => !rimasti.has(q.id)).map((q) => q.id);
+  return dati.length || tolti.length ? { dati, tolti } : null;
+}
+
+/** Le schede che il database ha e che nell'app stanno in un altro quadrante: scheda → quadrante di adesso. */
+function schedeSpostate(): Map<string, string | null> {
+  const fuori = new Map<string, string | null>();
+  for (const s of S().db.schede) {
+    const d = nelDatabase.schede.get(s.id);
+    if (d && d !== s && (d.quadranteId ?? null) !== (s.quadranteId ?? null)) fuori.set(s.id, s.quadranteId ?? null);
+  }
+  return fuori;
+}
+
+/** Salva i quadranti cambiati, con le schede che per questo cambiano quadrante: il database prende tutto o niente. */
+async function salvaQuadranti({ dati, tolti }: { dati: Quadrante[]; tolti: string[] }): Promise<'ok' | 'rete' | 'rifiutata'> {
+  const inviati = S().db.quadranti;
+  // dove sta ogni scheda lo decide l'app, che conosce i disegni e le precedenze: al database si dice chi si è spostato
+  const spostate = schedeSpostate();
+  let c: SupabaseClient;
+  try {
+    c = await cliente();
+  } catch {
+    return 'rete';
+  }
+  let risposta;
+  try {
+    risposta = await c.rpc('salva_quadranti', { dati, tolti, spostate: Object.fromEntries(spostate) });
+  } catch {
+    return 'rete';
+  }
+  if (risposta.error || !risposta.data) {
+    if (diRete(risposta.status, risposta.error)) return 'rete';
+    rifiutaQuadranti(risposta.error);
+    return 'rifiutata';
+  }
+  adottaQuadranti(inviati, tolti, spostate, risposta.data as { quadranti: Quadrante[]; schede?: Record<string, string> });
+  return 'ok';
+}
+
+/** I quadranti salvati prendono il posto di quelli dell'app, e ciò che l'app sa del database segue le schede spostate. */
+function adottaQuadranti(inviati: Quadrante[], tolti: string[], spostate: Map<string, string | null>, salvato: { quadranti: Quadrante[]; schede?: Record<string, string> }) {
+  const salvati = salvato.quadranti;
+  const quando = salvato.schede ?? {};
+  quadrantiNelDatabase = salvati;
+  const via = new Set(tolti);
+  // Nel database le schede spostate hanno già il quadrante nuovo, e come ultima modifica la data che il database
+  // ha dato loro; quelle rimaste in un quadrante eliminato non ne hanno più, e così le sue strutture.
+  // Lo stesso vale per ciò che l'app sa del database: non sono da salvare.
+  const prima = new Map<string, Scheda>();
+  for (const [id, d] of [...nelDatabase.schede]) {
+    const q = spostate.has(id) ? (spostate.get(id) ?? null) : d.quadranteId && via.has(d.quadranteId) ? null : undefined;
+    const quadrante = q !== undefined && q !== (d.quadranteId ?? null);
+    const data = quando[id] !== undefined && quando[id] !== d.aggiornatoIl;
+    if (!quadrante && !data) continue;
+    prima.set(id, d);
+    nelDatabase.schede.set(id, { ...d, ...(quadrante ? { quadranteId: q } : {}), ...(data ? { aggiornatoIl: quando[id] } : {}) });
+  }
+  const senza = (t: Struttura): Struttura => (via.has(t.quadranteId) ? { ...t, quadranteId: '' } : t);
+  if (via.size) struttureNelDatabase = conRighe(struttureNelDatabase, senza);
+  // se intanto i quadranti sono stati cambiati ancora, restano quelli dell'app: si salvano al prossimo giro
+  const ferme = S().db.quadranti === inviati;
+  scriviDb((db) => ({
+    ...db,
+    quadranti: ferme ? salvati : db.quadranti,
+    strutture: via.size ? conRighe(db.strutture, senza) : db.strutture,
+    schede: conRighe(db.schede, (s) => {
+      let r: Scheda = s.quadranteId && via.has(s.quadranteId) ? { ...s, quadranteId: null } : s;
+      const p = prima.get(s.id);
+      if (!p) return r;
+      const d = nelDatabase.schede.get(s.id)!;
+      // la data dell'ultima modifica è quella del database, se intanto la scheda non è stata cambiata ancora
+      if (r.aggiornatoIl === p.aggiornatoIl && r.aggiornatoIl !== d.aggiornatoIl) r = { ...r, aggiornatoIl: d.aggiornatoIl };
+      return r !== d && uguali(r, d) ? d : r;
+    }),
+  }));
+}
+
+/** Il database non ha accettato i quadranti: tornano com'erano, e le schede tornano nel quadrante che avevano. */
+function rifiutaQuadranti(errore: { code?: string; message?: string } | null) {
+  const prima = quadrantiNelDatabase!;
+  const noti = new Set(prima.map((q) => q.id));
+  // il quadrante di un punto, sui quadranti tornati com'erano
+  const dalDisegno = (r: { cimiteroId: string; lat: number; lng: number }) =>
+    quadranteDi([r.lat, r.lng], prima.filter((q) => q.cimiteroId === r.cimiteroId))?.id ?? null;
+  const rimetti = (s: Scheda): Scheda => {
+    const ora = s.quadranteId ?? null;
+    const d = nelDatabase.schede.get(s.id);
+    // cambiata solo nel quadrante (l'ha spostata il ridisegno): torna com'è nel database
+    if (d && d !== s && (d.quadranteId ?? null) !== ora && uguali({ ...s, quadranteId: d.quadranteId }, d)) return d;
+    // nuova, o cambiata anche in altro: tiene il suo quadrante se c'è ancora, altrimenti lo riprende dal disegno
+    return ora === null || noti.has(ora) ? s : { ...s, quadranteId: dalDisegno(s) };
+  };
+  const rimettiStruttura = (t: Struttura): Struttura => (!t.quadranteId || noti.has(t.quadranteId) ? t : { ...t, quadranteId: dalDisegno(t) ?? '' });
+  scriviDb((db) => ({ ...db, quadranti: prima, schede: conRighe(db.schede, rimetti), strutture: conRighe(db.strutture, rimettiStruttura) }));
+  // a chi lavora si dice cosa è successo; il motivo tecnico resta nella console, per chi deve capire perché
+  console.warn(`Quadranti non accettati dal database: ${errore?.message ?? 'nessuna risposta'}`);
+  const cosa =
+    errore?.code === '23505' ? 'Due quadranti hanno lo stesso codice: i quadranti sono tornati com\'erano'
+    : errore?.code === '42501' ? 'I quadranti li cambia solo l\'amministratore: sono tornati com\'erano'
+    : 'Il database non ha accettato i quadranti: sono tornati com\'erano';
+  toast(cosa, 'errore');
+}
+
+// ---------------------------------------------------------------------------
+// Creare una struttura
+// ---------------------------------------------------------------------------
+
+/** Le strutture che l'app ha e il database no: si creano, ognuna con le sue schede. */
+function struttureNuove(): Struttura[] {
+  const strutture = S().db.strutture;
+  if (strutture === struttureNelDatabase) return [];
+  const note = new Set(struttureNelDatabase.map((t) => t.id));
+  return strutture.filter((t) => !note.has(t.id));
+}
+
+/** Le schede di una struttura nuova che il database non ha ancora: la sua, e quelle dei suoi posti. */
+const schedeDella = (t: Struttura): Scheda[] =>
+  S().db.schede.filter((s) => !nelDatabase.schede.has(s.id) && (s.id === t.schedaId || s.posizione?.strutturaId === t.id));
+
+/** Il posto di una scheda nella sua struttura (vuoto per la scheda della struttura stessa). */
+const postoDi = (s: Scheda) => (s.posizione ? `${s.posizione.faccia}:${s.posizione.fila}:${s.posizione.colonna}` : '');
+
+/** Crea una struttura con la sua scheda e le schede dei suoi posti: il database prende tutto o niente. */
+async function salvaStruttura(struttura: Struttura, tronche: Set<string>): Promise<'ok' | 'rete' | 'rifiutata'> {
+  // le voci di storico che citano una manutenzione o una verifica non ancora salvata aspettano il codice definitivo
+  const provvisori = (['manutenzioni', 'verifiche'] as Parte[]).flatMap((parte) => righeDi(S().db, parte).filter((r) => !mappaDi(parte).has(r.id)).map((r) => r.id));
+  const coppie = schedeDella(struttura).map((riga) => ({ riga, invio: senzaProvvisori(riga, provvisori) }));
+  let c: SupabaseClient;
+  try {
+    c = await cliente();
+  } catch {
+    return 'rete';
+  }
+  // prima i file: una scheda non può puntare a una foto che il database non ha
+  for (const { invio } of coppie) {
+    for (const id of fileDi('schede', invio)) {
+      if (!id || id === 'demo' || fileCaricati.has(id)) continue;
+      const esito = await caricaFile(c, id);
+      if (esito === 'rete') return 'rete';
+      if (esito !== 'ok') return rifiutaStruttura(struttura, esito);
+    }
+  }
+  const posto = `strutture:${struttura.id}`;
+  const chiave = chiaviNuove.get(posto) ?? codiceUnico();
+  chiaviNuove.set(posto, chiave);
+  let risposta;
+  try {
+    risposta = await c.rpc('crea_struttura', { dati: struttura, nuove: coppie.map((x) => x.invio), chiave });
+  } catch {
+    return 'rete';
+  }
+  if (risposta.error || !risposta.data) {
+    if (diRete(risposta.status, risposta.error)) return 'rete';
+    chiaviNuove.delete(posto);
+    return rifiutaStruttura(struttura, risposta.error?.message ?? 'nessuna risposta');
+  }
+  chiaviNuove.delete(posto);
+  adottaStruttura(struttura, coppie, risposta.data as { struttura: Struttura; schede: Scheda[] }, tronche);
+  return 'ok';
+}
+
+/** La struttura salvata e le sue schede prendono il posto di quelle dell'app, con i codici del database: tutte insieme. */
+function adottaStruttura(inviata: Struttura, coppie: { riga: Scheda; invio: Scheda }[], salvata: { struttura: Struttura; schede: Scheda[] }, tronche: Set<string>) {
+  const nuova = salvata.struttura;
+  // ogni scheda mandata ritrova la sua dal posto che occupa
+  const perPosto = new Map(salvata.schede.map((s) => [postoDi(s), s]));
+  const fatte = new Map<string, { riga: Scheda; invio: Scheda; salvata: Scheda }>();
+  const codici = new Map<string, string>();
+  for (const { riga, invio } of coppie) {
+    const s = perPosto.get(postoDi(riga));
+    if (!s) continue;
+    fatte.set(riga.id, { riga, invio, salvata: s });
+    if (s.id !== riga.id) codici.set(riga.id, s.id);
+    if (invio !== riga) tronche.add(s.id);
+  }
+  // i codici del database possono essere già usati, qui, da altre schede non ancora salvate
+  faiPosto('schede', [...fatte.values()].map((x) => x.salvata.id), new Set(fatte.keys()));
+  for (const { salvata: s } of fatte.values()) nelDatabase.schede.set(s.id, s);
+  struttureNelDatabase = [...struttureNelDatabase, nuova];
+  const nellaStruttura = (x: Scheda): Scheda => ({
+    ...x,
+    ...(x.strutturaId === inviata.id ? { strutturaId: nuova.id } : {}),
+    ...(x.posizione?.strutturaId === inviata.id ? { posizione: { ...x.posizione, strutturaId: nuova.id } } : {}),
+  });
+  // le schede cambiano codice tutte in una volta: due di loro possono scambiarselo
+  scriviDb((db) => ({
+    ...db,
+    strutture: conRighe(db.strutture, (t) => (t.id === inviata.id ? nuova : t)),
+    schede: conRighe(db.schede, (x) => {
+      const fatta = fatte.get(x.id);
+      if (!fatta) return x;
+      const { riga, invio, salvata: s } = fatta;
+      // se intanto è stata cambiata ancora, resta quella dell'app (con i codici giusti): si salverà al prossimo giro
+      if (x !== riga) return nellaStruttura({ ...x, id: s.id });
+      // le voci di storico tenute da parte tornano in fondo alla scheda: partono al prossimo giro
+      const coda = invio !== riga ? (riga.storico ?? []).slice((invio.storico ?? []).length) : [];
+      return coda.length ? { ...s, storico: [...(s.storico ?? []), ...coda] } : s;
+    }),
+  }));
+  seguiCodici('schede', codici);
+  if (nuova.id !== inviata.id) {
+    setS((s) => (s.ui.parete?.strutturaId === inviata.id ? { ui: { ...s.ui, parete: { ...s.ui.parete, strutturaId: nuova.id } } } : s));
+  }
+  const sua = codici.get(inviata.schedaId);
+  if (sua) toast(`${NOME.schede.la} ha preso il codice ${sua}`, 'info');
+}
+
+/** Il database non ha accettato la struttura: se ne va dallo schermo con le sue schede, che non sono mai state salvate. */
+function rifiutaStruttura(struttura: Struttura, motivo: string): 'rifiutata' {
+  const sue = new Set(schedeDella(struttura).map((s) => s.id));
+  scriviDb((db) => ({ ...db, strutture: db.strutture.filter((t) => t.id !== struttura.id), schede: db.schede.filter((s) => !sue.has(s.id)) }));
+  setS((s) => {
+    const scheda = !!s.ui.selezionata && sue.has(s.ui.selezionata);
+    const parete = s.ui.parete?.strutturaId === struttura.id;
+    if (!scheda && !parete) return s;
+    return { ui: { ...s.ui, ...(scheda ? { selezionata: null, pannello: false } : {}), ...(parete ? { parete: null } : {}) } };
+  });
+  // a chi lavora si dice cosa è successo; il motivo tecnico resta nella console, per chi deve capire perché
+  console.warn(`${struttura.nome} (${struttura.id}) non accettata dal database: ${motivo}`);
+  toast(`Il database non ha accettato ${struttura.nome || 'la struttura'}: non è stata salvata`, 'errore');
+  return 'rifiutata';
 }
 
 // ---------------------------------------------------------------------------
@@ -536,18 +795,26 @@ async function salvaTutto() {
   try {
     for (;;) {
       if (S().fonte !== 'database') return;
-      // prima le Impostazioni: le righe ci si appoggiano (un viale rinominato, una categoria nuova)
+      // Prima ciò che si salva tutto insieme, perché le righe ci si appoggiano: le Impostazioni (un viale rinominato,
+      // una categoria nuova), poi i quadranti, poi le strutture nuove con le loro schede.
       const impostazioni = impostazioniDaSalvare();
-      const { quante, fare } = impostazioni ? { quante: Math.max(1, S().remoto.daSalvare), fare: null } : prossima(tronche);
+      const quadranti = impostazioni ? null : quadrantiCambiati();
+      const struttura = impostazioni || quadranti ? undefined : struttureNuove()[0];
+      const insieme = impostazioni || !!quadranti || !!struttura;
+      const { quante, fare } = insieme ? { quante: Math.max(1, S().remoto.daSalvare), fare: null } : prossima(tronche);
       setS((s) => (s.remoto.daSalvare === quante && !s.remoto.senzaRete ? s : { remoto: { ...s.remoto, daSalvare: quante, senzaRete: false } }));
-      if (!impostazioni && !fare) return;
+      if (!insieme && !fare) return;
       giri += 1;
       if (giri > 2000) {
         // non deve succedere: meglio fermarsi che chiamare il database all'infinito
         console.warn('Salvataggio fermato: troppe richieste di fila');
         return;
       }
-      if ((fare ? await salvaUna(fare, tronche) : await salvaImpostazioni()) === 'rete') {
+      const esito = fare ? await salvaUna(fare, tronche)
+        : impostazioni ? await salvaImpostazioni()
+        : quadranti ? await salvaQuadranti(quadranti)
+        : await salvaStruttura(struttura!, tronche);
+      if (esito === 'rete') {
         senzaRete = true;
         break;
       }
@@ -566,7 +833,7 @@ async function salvaTutto() {
 export async function modificheInSospeso(): Promise<boolean> {
   if (S().fonte !== 'database') return false;
   await salvaTutto();
-  return impostazioniDaSalvare() || PARTI.some((parte) => diverse(parte).length > 0);
+  return impostazioniDaSalvare() || !!quadrantiCambiati() || struttureNuove().length > 0 || PARTI.some((parte) => diverse(parte).length > 0);
 }
 
 /** Un errore di rete (si riprova) oppure un rifiuto del database (si dice a chi lavora)? */
@@ -634,7 +901,7 @@ async function salvaUna({ parte, riga, invio }: DaFare, tronche: Set<string>): P
 function adotta(parte: Parte, riga: Riga, invio: Riga, salvata: Riga) {
   const vecchio = riga.id;
   const cambiaCodice = salvata.id !== vecchio;
-  if (cambiaCodice) faiPosto(parte, salvata.id);
+  if (cambiaCodice) faiPosto(parte, [salvata.id]);
   // le voci di storico tenute da parte tornano in fondo alla scheda: partono al prossimo giro
   const coda = invio !== riga ? ((riga as Scheda).storico ?? []).slice(((invio as Scheda).storico ?? []).length) : [];
   mappaDi(parte).set(salvata.id, salvata);
@@ -649,64 +916,89 @@ function adotta(parte: Parte, riga: Riga, invio: Riga, salvata: Riga) {
   }) as Database);
   if (cambiaCodice) {
     // il database ha dato un codice diverso da quello provvisorio: lo si dice, e tutto il resto lo segue
-    seguiCodice(parte, vecchio, salvata.id);
+    seguiCodici(parte, new Map([[vecchio, salvata.id]]));
     toast(`${NOME[parte].la} ha preso il codice ${salvata.id}`, 'info');
   }
 }
 
-/** Il codice dato dal database è già usato, qui, da un'altra riga non ancora salvata: quella prende il primo codice libero. */
-function faiPosto(parte: Parte, codice: string) {
-  if (mappaDi(parte).has(codice)) return;
-  const righe = righeDi(S().db, parte);
-  if (!righe.some((r) => r.id === codice)) return;
-  const pezzi = /^(.*?)(\d+)$/.exec(codice);
-  if (!pezzi) return;
-  const usati = new Set(righe.map((r) => r.id));
-  let n = Number(pezzi[2]);
-  let libero = codice;
-  while (usati.has(libero)) {
-    n += 1;
-    libero = pezzi[1] + String(n).padStart(pezzi[2].length, '0');
+/**
+ * I codici dati dal database sono già usati, qui, da altre righe non ancora salvate: quelle prendono i primi
+ * codici liberi. "tranne": le righe che stanno per ricevere proprio questi codici, e che quindi lasciano il loro.
+ */
+function faiPosto(parte: Parte, codici: string[], tranne?: Set<string>) {
+  const presenti = new Set(righeDi(S().db, parte).map((r) => r.id));
+  const usati = new Set([...presenti, ...codici]);
+  const cambi = new Map<string, string>();
+  for (const codice of codici) {
+    if (tranne?.has(codice) || mappaDi(parte).has(codice) || !presenti.has(codice)) continue;
+    const pezzi = /^(.*?)(\d+)$/.exec(codice);
+    if (!pezzi) continue;
+    let n = Number(pezzi[2]);
+    let libero = codice;
+    while (usati.has(libero)) {
+      n += 1;
+      libero = pezzi[1] + String(n).padStart(pezzi[2].length, '0');
+    }
+    usati.add(libero);
+    cambi.set(codice, libero);
   }
-  scriviDb((db) => ({ ...db, [parte]: righeDi(db, parte).map((r) => (r.id === codice ? { ...r, id: libero } : r)) }) as Database);
-  seguiCodice(parte, codice, libero);
+  if (!cambi.size) return;
+  scriviDb((db) => ({ ...db, [parte]: conRighe(righeDi(db, parte), (r) => (cambi.has(r.id) ? { ...r, id: cambi.get(r.id)! } : r)) }) as Database);
+  seguiCodici(parte, cambi);
 }
 
-/** Una riga ha cambiato codice: lo seguono la sua chiave contro i doppioni, le righe che la citano e la pagina aperta. */
-function seguiCodice(parte: Parte, da: string, a: string) {
-  const chiave = chiaviNuove.get(`${parte}:${da}`);
-  if (chiave) {
-    chiaviNuove.delete(`${parte}:${da}`);
-    chiaviNuove.set(`${parte}:${a}`, chiave);
-  }
+/**
+ * Delle righe hanno cambiato codice, tutte insieme (codice di prima → codice di adesso): le seguono le loro chiavi
+ * contro i doppioni, le righe che le citano e la pagina aperta. Tutte in una passata: due righe possono scambiarsi il codice.
+ */
+function seguiCodici(parte: Parte, cambi: Map<string, string>) {
+  if (!cambi.size) return;
+  const chiavi = [...cambi].map(([da, a]) => [a, chiaviNuove.get(`${parte}:${da}`)] as const);
+  for (const da of cambi.keys()) chiaviNuove.delete(`${parte}:${da}`);
+  for (const [a, chiave] of chiavi) if (chiave) chiaviNuove.set(`${parte}:${a}`, chiave);
+  // nei testi i codici si sostituiscono tutti insieme, i più lunghi per primi
+  const sorgente = [...cambi.keys()].sort((x, y) => y.length - x.length).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const cita = new RegExp(sorgente);
+  const nelTesto = (t: string) => t.replace(new RegExp(sorgente, 'g'), (k) => cambi.get(k) ?? k);
   // gli avvisi della campanella restano su questo dispositivo: il codice lo portano scritto nel testo
   const altrove = <T>(lista: T[]): T[] => {
     const testo = JSON.stringify(lista);
-    return testo.includes(da) ? (JSON.parse(testo.split(da).join(a)) as T[]) : lista;
+    return cita.test(testo) ? (JSON.parse(nelTesto(testo)) as T[]) : lista;
   };
   scriviDb((db) => {
-    let { schede, manutenzioni, verifiche } = db;
+    let { schede, manutenzioni, verifiche, strutture } = db;
     if (parte === 'schede') {
-      if (manutenzioni.some((m) => m.schedaId === da)) manutenzioni = manutenzioni.map((m) => (m.schedaId === da ? { ...m, schedaId: a } : m));
-      if (verifiche.some((v) => v.schedaId === da)) verifiche = verifiche.map((v) => (v.schedaId === da ? { ...v, schedaId: a } : v));
+      manutenzioni = conRighe(manutenzioni, (m) => (m.schedaId && cambi.has(m.schedaId) ? { ...m, schedaId: cambi.get(m.schedaId)! } : m));
+      verifiche = conRighe(verifiche, (v) => (cambi.has(v.schedaId) ? { ...v, schedaId: cambi.get(v.schedaId)! } : v));
+      // una struttura non ancora salvata conosce la sua scheda dal codice provvisorio (quelle salvate hanno già il codice del database)
+      const note = new Set(struttureNelDatabase.map((t) => t.id));
+      strutture = conRighe(strutture, (t) => (!note.has(t.id) && cambi.has(t.schedaId) ? { ...t, schedaId: cambi.get(t.schedaId)! } : t));
     } else {
       // il codice provvisorio sta nelle voci di storico che la scheda non ha ancora mandato
       const tocca = (s: Scheda) => {
         const gia = nelDatabase.schede.get(s.id)?.storico?.length ?? 0;
-        return !!s.storico?.some((e, i) => i >= gia && e.azione.includes(da)) && gia;
+        return !!s.storico?.some((e, i) => i >= gia && cita.test(e.azione)) && gia;
       };
-      if (schede.some((s) => tocca(s) !== false)) {
-        schede = schede.map((s) => {
-          const gia = tocca(s);
-          if (gia === false) return s;
-          return { ...s, storico: s.storico!.map((e, i) => (i >= gia && e.azione.includes(da) ? { ...e, azione: e.azione.split(da).join(a) } : e)) };
-        });
-      }
+      schede = conRighe(schede, (s) => {
+        const gia = tocca(s);
+        if (gia === false) return s;
+        return { ...s, storico: s.storico!.map((e, i) => (i >= gia && cita.test(e.azione) ? { ...e, azione: nelTesto(e.azione) } : e)) };
+      });
     }
-    return { ...db, schede, manutenzioni, verifiche, alert: altrove(db.alert), daInviare: altrove(db.daInviare) };
+    return { ...db, schede, manutenzioni, verifiche, strutture, alert: altrove(db.alert), daInviare: altrove(db.daInviare) };
   });
-  if (parte === 'schede') setS((s) => (s.ui.selezionata === da ? { ui: { ...s.ui, selezionata: a } } : s));
-  if (window.location.hash.includes(da)) window.location.replace(window.location.hash.replace(da, a));
+  if (parte === 'schede') {
+    // chi ha tenuto da parte un codice (la schermata "Scheda salvata") ritrova quello di adesso
+    codiciCambiati(cambi);
+    setS((s) => {
+      const selezionata = s.ui.selezionata ? cambi.get(s.ui.selezionata) : undefined;
+      const nellaParete = s.ui.parete?.schedaId ? cambi.get(s.ui.parete.schedaId) : undefined;
+      if (!selezionata && !nellaParete) return s;
+      return { ui: { ...s.ui, selezionata: selezionata ?? s.ui.selezionata, parete: nellaParete && s.ui.parete ? { ...s.ui.parete, schedaId: nellaParete } : s.ui.parete } };
+    });
+  }
+  const hash = window.location.hash;
+  if (cita.test(hash)) window.location.replace(nelTesto(hash));
 }
 
 /** Il database non ha accettato la riga: sullo schermo torna com'è nel database. */

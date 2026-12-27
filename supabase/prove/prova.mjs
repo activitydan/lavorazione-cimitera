@@ -14,6 +14,7 @@
 // 7. controlla come l'app legge e salva una scheda, e l'archivio di foto e documenti
 // 8. controlla come l'app salva manutenzioni e verifiche
 // 9. controlla come l'app salva le Impostazioni (campi, elenchi e viali)
+// 10. controlla come l'app crea una struttura con i suoi posti e come salva i quadranti
 //
 // I pacchetti dell'importazione li prepara lo stesso file che usa l'app (src/data/pacchetti.ts).
 
@@ -762,6 +763,187 @@ try {
   await salva({ ...senzaDoc, defunti: [] });
   await come(undefined);
   assert.equal(await conta('schede'), schedePrima + 3);
+
+  console.log('\nCome l\'app crea una struttura');
+  const creaStr = (dati, nuove, chiave = null) => chiama('select crea_struttura($1, $2, $3) as r', [JSON.stringify(dati), JSON.stringify(nuove), chiave]);
+  /** Quante righe ha una tabella: le conta il database stesso; poi si torna a lavorare come "chi". */
+  const quante = async (chi, t) => {
+    await come(undefined);
+    const n = await conta(t);
+    await come(chi);
+    return n;
+  };
+  const tipoDellaStruttura = demo.schede.find((x) => x.strutturaId).tipologia;
+  const tipoDelPosto = demo.schede.find((x) => x.posizione).tipologia;
+  // una struttura come la manda l'app appena creata: codici provvisori, la sua scheda e una scheda per ogni posto
+  const strutturaApp = (sid, primo, righe = 2, colonne = 3, altro = {}) => {
+    const provvisorio = (n) => `CIM-RAG-${String(primo + n).padStart(6, '0')}`;
+    const comune = {
+      cimiteroId: 'ragusa-centro', stato: 'libero', lat: 36.9342, lng: 14.7183, viale: vialeVero, quadranteId: quadranteVero, defunti: [], campi: {},
+      rilevatoDa: 'ufficio', rilevatoIl: '2026-12-27T09:00', aggiornatoIl: '2026-12-27T09:00', ...altro,
+    };
+    const voce = (azione) => [{ data: '2026-12-27T09:00', utente: 'Un altro nome', azione }];
+    const sua = { ...comune, id: provvisorio(0), tipologia: tipoDellaStruttura, nomeManufatto: 'Colombario di prova', strutturaId: sid, storico: voce(`Struttura creata con ${righe * colonne} posti`) };
+    const posti = [];
+    for (let fila = 1; fila <= righe; fila++) {
+      for (let colonna = 1; colonna <= colonne; colonna++) {
+        posti.push({ ...comune, id: provvisorio(posti.length + 1), tipologia: tipoDelPosto, posizione: { strutturaId: sid, faccia: 0, fila, colonna }, storico: voce('Posto generato con la struttura') });
+      }
+    }
+    const dati = {
+      id: sid, cimiteroId: 'ragusa-centro', tipo: 'colombaio', nome: 'Colombario di prova', schedaId: sua.id, lat: comune.lat, lng: comune.lng, angolo: 0,
+      lunghezzaM: 4, larghezzaM: 1.2, impronta: [[36.93419, 14.71828], [36.93419, 14.71832], [36.93421, 14.71832], [36.93421, 14.71828]],
+      facce: [{ nome: 'Fronte', righe, colonne }], viale: comune.viale, quadranteId: comune.quadranteId ?? '',
+    };
+    return { dati, nuove: [sua, ...posti] };
+  };
+  const numero = (x) => Number(x.id.slice(-6));
+  const dellaStruttura = (sid) => (x) => x.strutturaId === sid || x.posizione?.strutturaId === sid;
+
+  // un operatore crea un colombario con sei posti
+  await come(omar);
+  const chiaveStr = '11111111-2222-4333-8444-555555555555';
+  const app1 = strutturaApp('STR-prova-1', 900000);
+  const str1 = await creaStr(app1.dati, app1.nuove, chiaveStr);
+  const sua1 = str1.schede.find((x) => x.strutturaId === 'STR-prova-1');
+  const posti1 = str1.schede.filter((x) => x.posizione);
+  assert.deepEqual({ ...str1.struttura, schedaId: '' }, { ...app1.dati, schedaId: '' });
+  assert.match(str1.struttura.schedaId, /^CIM-RAG-\d{6}$/);
+  assert.equal(sua1.id, str1.struttura.schedaId);
+  assert.deepEqual([str1.schede.length, posti1.length], [7, 6]);
+  assert.ok(!str1.schede.some((x) => app1.nuove.some((y) => y.id === x.id)));
+  const perPosto = new Map(posti1.map((x) => [`${x.posizione.fila}:${x.posizione.colonna}`, x]));
+  assert.deepEqual(app1.nuove.slice(1).map((x) => numero(perPosto.get(`${x.posizione.fila}:${x.posizione.colonna}`))), [1, 2, 3, 4, 5, 6].map((n) => numero(sua1) + n));
+  ok('una struttura nuova nasce con la sua scheda e le schede dei posti; i codici li dà il database, nell\'ordine in cui le schede sono arrivate');
+  assert.ok(posti1.every((x) => x.posizione.strutturaId === 'STR-prova-1' && x.posizione.faccia === 0 && x.tipologia === tipoDelPosto
+    && x.rilevatoDa === idOmar && x.storico.length === 1 && x.storico[0].utente === 'Omar Operatore' && x.storico[0].azione === 'Posto generato con la struttura'));
+  assert.deepEqual([sua1.nomeManufatto, sua1.tipologia, sua1.rilevatoDa, sua1.storico[0].utente, sua1.viale, sua1.quadranteId, 'posizione' in sua1],
+    ['Colombario di prova', tipoDellaStruttura, idOmar, 'Omar Operatore', vialeVero, quadranteVero, false]);
+  const letto1 = await chiama('select leggi_censimento() as r');
+  assert.deepEqual(letto1.strutture.find((x) => x.id === 'STR-prova-1'), str1.struttura);
+  assert.deepEqual(ordinati(letto1.schede.filter(dellaStruttura('STR-prova-1'))), ordinati(str1.schede));
+  const delColombario = (await voci(omar, 'strutture', 'STR-prova-1')).at(-1);
+  assert.deepEqual([delColombario.operazione, delColombario.utente], ['inserimento', 'Omar Operatore']);
+  const delPosto = (await voci(omar, 'schede', posti1[0].id)).at(-1);
+  assert.deepEqual([delPosto.operazione, delPosto.utente], ['inserimento', 'Omar Operatore']);
+  ok('riletta dal database è come l\'ha restituita il salvataggio; firma e nome sono di chi ha fatto il login, e tutto è nel registro');
+
+  // lo stesso salvataggio ripetuto, come quando la risposta si perde per strada
+  const contiStr = async () => [await quante(omar, 'strutture'), await quante(omar, 'schede'), await righeNelRegistro(omar)];
+  const primaDelBis = await contiStr();
+  assert.deepEqual(await creaStr(app1.dati, app1.nuove, chiaveStr), str1);
+  assert.deepEqual(await contiStr(), primaDelBis);
+  ok('lo stesso salvataggio ripetuto restituisce la stessa struttura e non crea niente');
+
+  // due persone creano insieme una struttura con lo stesso codice provvisorio; la seconda non ha viale né quadrante
+  const app2 = strutturaApp('STR-prova-1', 900000, 1, 2, { viale: '', quadranteId: null });
+  const str2 = await creaStr(app2.dati, app2.nuove, '11111111-2222-4333-8444-666666666666');
+  assert.notEqual(str2.struttura.id, 'STR-prova-1');
+  assert.deepEqual([str2.struttura.viale, str2.struttura.quadranteId, str2.schede.length], ['', '', 3]);
+  assert.equal(str2.schede.find((x) => !x.posizione).strutturaId, str2.struttura.id);
+  assert.ok(str2.schede.filter((x) => x.posizione).every((x) => x.posizione.strutturaId === str2.struttura.id));
+  assert.deepEqual(await contiStr().then((c) => c.slice(0, 2)), [primaDelBis[0] + 1, primaDelBis[1] + 3]);
+  assert.deepEqual(ordinati((await chiama('select leggi_censimento() as r')).schede.filter(dellaStruttura('STR-prova-1'))), ordinati(str1.schede));
+  ok('un codice già preso da un\'altra struttura: la seconda ne riceve uno nuovo e la prima non viene toccata; senza viale e senza quadrante si salva lo stesso');
+
+  const primaDeiRifiutiStr = await contiStr();
+  const app3 = strutturaApp('STR-prova-3', 910000);
+  const conLaTerza = (cambia) => app3.nuove.map((x, i) => (i === 2 ? cambia(x) : x));
+  await rifiuta('una struttura senza la sua scheda', 'manca la sua scheda', () => creaStr(app3.dati, app3.nuove.slice(1)));
+  for (const [dove, fuori] of [['una fila che non c\'è', { fila: 3 }], ['una colonna che non c\'è', { colonna: 4 }], ['una parete che non c\'è', { faccia: 1 }], ['la fila zero', { fila: 0 }]]) {
+    await rifiuta(`un posto fuori dalle pareti: ${dove}`, 'fuori dalle pareti', () => creaStr(app3.dati, conLaTerza((x) => ({ ...x, posizione: { ...x.posizione, ...fuori } }))));
+  }
+  await rifiuta('due schede sullo stesso posto', 'schede_posto_unico', () => creaStr(app3.dati, conLaTerza((x) => ({ ...x, posizione: app3.nuove[1].posizione }))));
+  await rifiuta('una scheda di un altro cimitero dentro la struttura', 'nel suo cimitero', () => creaStr(app3.dati, conLaTerza((x) => ({ ...x, cimiteroId: 'ragusa-ibla' }))));
+  await rifiuta('una struttura in un quadrante che non c\'è', 'strutture_quadrante_id_fkey', () => creaStr({ ...app3.dati, quadranteId: 'q-non-esiste' }, app3.nuove));
+  await rifiuta('una struttura di un tipo che non esiste', 'strutture_tipo_check', () => creaStr({ ...app3.dati, tipo: 'piramide' }, app3.nuove));
+  assert.deepEqual(await contiStr(), primaDeiRifiutiStr);
+  ok('dopo i rifiuti non è rimasto niente a metà: né la struttura, né le sue schede, né una riga nel registro');
+  await come(ester);
+  await rifiuta('creare una struttura con un account non abilitato', 'non è abilitato', () => creaStr(app3.dati, app3.nuove));
+  await come(null);
+  await rifiuta('creare una struttura senza login', 'permission denied', () => creaStr(app3.dati, app3.nuove));
+
+  console.log('\nCome l\'app salva i quadranti');
+  const salvaQuadTutto = (dati, tolti = [], spostate = {}) =>
+    chiama('select salva_quadranti($1, $2, $3) as r', [JSON.stringify(dati), JSON.stringify(tolti), JSON.stringify(spostate)]);
+  const salvaQuad = (...a) => salvaQuadTutto(...a).then((r) => r.quadranti);
+  const dataDi = (c, ids) => Object.fromEntries(c.schede.filter((x) => ids.includes(x.id)).map((x) => [x.id, x.aggiornatoIl]));
+  const leggiTutto = () => chiama('select leggi_censimento() as r');
+  const quadranteDi = (c) => Object.fromEntries(c.schede.map((x) => [x.id, x.quadranteId ?? null]));
+  await come(anna);
+  const censQ = await leggiTutto();
+  const quadPrima = censQ.quadranti;
+  const regQ = await righeNelRegistro(anna);
+  assert.deepEqual(await salvaQuad(quadPrima), quadPrima);
+  assert.deepEqual(await salvaQuadTutto([]), { quadranti: quadPrima, schede: {} });
+  assert.equal(await righeNelRegistro(anna), regQ);
+  ok('salvare i quadranti senza cambiare niente restituisce gli stessi quadranti e non scrive nel registro');
+
+  // un quadrante nuovo che prende tre schede di un altro, e un quadrante che cambia nome e stato
+  const inG = censQ.schede.filter((x) => x.quadranteId === 'q-G').map((x) => x.id);
+  const nuovoQ = {
+    id: 'q-prova', cimiteroId: 'ragusa-centro', codice: 'Z', nome: 'Quadrante Z · di prova', colore: '#2F6FB3',
+    poligono: [[36.93, 14.71], [36.93, 14.72], [36.94, 14.72]], operatoreId: idOmar, stato: 'da_avviare', stimaManufatti: 3,
+  };
+  const gCambiato = { ...quadPrima.find((q) => q.id === 'q-G'), nome: 'Quadrante G · rinominato', stato: 'completato' };
+  const spostate1 = Object.fromEntries(inG.slice(0, 3).map((id) => [id, 'q-prova']));
+  const esitoQ = await salvaQuadTutto([nuovoQ, gCambiato], [], spostate1);
+  const quadDopo = esitoQ.quadranti;
+  assert.deepEqual(perId(quadDopo), perId([...quadPrima.filter((q) => q.id !== 'q-G'), gCambiato, nuovoQ]));
+  const censQ2 = await leggiTutto();
+  assert.deepEqual(censQ2.quadranti, quadDopo);
+  assert.deepEqual(quadranteDi(censQ2), { ...quadranteDi(censQ), ...spostate1 });
+  ok('un quadrante nuovo con tre schede e un quadrante rinominato: riletti dal database sono come li ha mandati l\'app, e le altre schede non si sono mosse');
+  assert.equal(await righeNelRegistro(anna), regQ + 5);
+  const dellaSpostata = (await voci(anna, 'schede', inG[0])).at(-1);
+  assert.deepEqual([dellaSpostata.operazione, dellaSpostata.utente, dellaSpostata.prima, dellaSpostata.dopo],
+    ['modifica', 'Anna Amministratrice', { quadrante_id: 'q-G' }, { quadrante_id: 'q-prova' }]);
+  const delNuovo = (await voci(anna, 'quadranti', 'q-prova')).at(-1);
+  assert.deepEqual([delNuovo.operazione, delNuovo.utente], ['inserimento', 'Anna Amministratrice']);
+  ok('nel registro cinque righe, una per ogni riga cambiata davvero, con il nome dell\'amministratore');
+
+  // eliminare un quadrante. Delle sue schede: due passano a un quadrante che c'è già, una a un quadrante nuovo
+  // che ne riprende la sigla, le altre restano senza quadrante. Le sue strutture restano senza quadrante.
+  const inB = censQ2.schede.filter((x) => x.quadranteId === 'q-B').map((x) => x.id);
+  const struttureInB = censQ2.strutture.filter((x) => x.quadranteId === 'q-B').map((x) => x.id);
+  assert.ok(inB.length > 3 && struttureInB.length > 0);
+  const bRidisegnato = { ...nuovoQ, id: 'q-prova-b', codice: 'B', nome: 'Quadrante B · ridisegnato' };
+  const spostate2 = { [inB[0]]: 'q-prova', [inB[1]]: 'q-prova', [inB[2]]: 'q-prova-b' };
+  const esitoQ2 = await salvaQuadTutto([bRidisegnato], ['q-B'], spostate2);
+  const quadDopo2 = esitoQ2.quadranti;
+  assert.deepEqual(perId(quadDopo2), perId([...quadDopo.filter((q) => q.id !== 'q-B'), bRidisegnato]));
+  const censQ3 = await leggiTutto();
+  assert.deepEqual(quadranteDi(censQ3), { ...quadranteDi(censQ2), ...Object.fromEntries(inB.map((id) => [id, null])), ...spostate2 });
+  assert.ok(censQ3.strutture.filter((x) => struttureInB.includes(x.id)).every((x) => x.quadranteId === ''));
+  assert.deepEqual(censQ3.strutture.filter((x) => !struttureInB.includes(x.id)), censQ2.strutture.filter((x) => !struttureInB.includes(x.id)));
+  const delTolto = (await voci(anna, 'quadranti', 'q-B')).at(-1);
+  assert.deepEqual([delTolto.operazione, delTolto.utente], ['eliminazione', 'Anna Amministratrice']);
+  ok(`un quadrante eliminato: le sue ${inB.length} schede passano dove dice l'app oppure restano senza quadrante, le sue ${struttureInB.length} strutture restano senza quadrante, e la sigla si può riusare subito`);
+  // il database dà alle schede spostate la data di adesso: la dice all'app, che così resta uguale al database
+  assert.deepEqual(esitoQ.schede, dataDi(censQ2, inG.slice(0, 3)));
+  assert.ok(inG.slice(0, 3).every((id) => esitoQ.schede[id] !== dataDi(censQ, [id])[id]));
+  assert.deepEqual(esitoQ2.schede, dataDi(censQ3, inB));
+  assert.deepEqual(dataDi(censQ3, inG.slice(3)), dataDi(censQ, inG.slice(3)));
+  ok('il database dice all\'app la data di ultima modifica delle schede che ha spostato, e solo di quelle');
+
+  await rifiuta('due quadranti con la stessa sigla nello stesso cimitero', 'quadranti_cimitero_id_codice_key', () => salvaQuad([{ ...nuovoQ, id: 'q-doppio', codice: 'A' }]));
+  await rifiuta('un quadrante mandato con il codice di un quadrante di un altro cimitero', 'non cambia cimitero', () => salvaQuad([{ ...nuovoQ, cimiteroId: 'ragusa-ibla' }]));
+  await rifiuta('una scheda messa in un quadrante di un altro cimitero', 'del suo cimitero',
+    () => salvaQuad([{ ...nuovoQ, id: 'q-ibla', cimiteroId: 'ragusa-ibla', codice: 'A' }], [], { [inG[5]]: 'q-ibla' }));
+  await rifiuta('una scheda messa in un quadrante che non c\'è', 'schede_quadrante_id_fkey', () => salvaQuad([], [], { [inG[5]]: 'q-non-esiste' }));
+  await rifiuta('un salvataggio con un quadrante buono e uno sbagliato', 'quadranti_stato_check',
+    () => salvaQuad([{ ...nuovoQ, id: 'q-buono', codice: 'Y' }, { ...nuovoQ, id: 'q-sbagliato', codice: 'X', stato: 'finito' }]));
+  await rifiuta('quadranti senza elenco', 'Quadranti incompleti', () => salvaQuad({}));
+  const censQ4 = await leggiTutto();
+  assert.deepEqual([censQ4.quadranti, quadranteDi(censQ4)], [quadDopo2, quadranteDi(censQ3)]);
+  ok('dopo i rifiuti quadranti e schede sono come prima: di un salvataggio rifiutato non resta niente');
+  await come(omar);
+  await rifiuta('salvare i quadranti da operatore', 'solo l\'amministratore', () => salvaQuad([gCambiato]));
+  await come(ester);
+  await rifiuta('salvare i quadranti con un account non abilitato', 'solo l\'amministratore', () => salvaQuad([gCambiato]));
+  await come(null);
+  await rifiuta('salvare i quadranti senza login', 'permission denied', () => salvaQuad([gCambiato]));
 
   console.log('\nAccessi: un utente disattivato');
   await come(anna);

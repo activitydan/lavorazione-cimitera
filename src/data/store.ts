@@ -455,6 +455,23 @@ export function creaScheda(dati: Omit<Scheda, 'id' | 'rilevatoIl' | 'aggiornatoI
 }
 
 /** Un codice che non si ripete (uuid): è il nome che un file ha nel database. */
+/**
+ * I codici cambiati da quando l'app è aperta: con l'account, una riga nuova ha un codice provvisorio finché il
+ * database non le dà quello definitivo. Ogni voce è un gruppo di cambi fatti insieme (codice di prima → codice di adesso).
+ */
+const cambiDiCodice: Map<string, string>[] = [];
+export function codiciCambiati(cambi: Map<string, string>) {
+  if (cambi.size) cambiDiCodice.push(new Map(cambi));
+}
+/** Il punto a cui si è arrivati con i cambi di codice: chi tiene da parte un codice lo tiene insieme a questo segno. */
+export const segnoCodici = () => cambiDiCodice.length;
+/** Il codice che una riga ha adesso, sapendo quello che aveva al momento del segno. */
+export function codiceAttuale(id: string, segno = 0): string {
+  let codice = id;
+  for (let i = segno; i < cambiDiCodice.length; i++) codice = cambiDiCodice[i].get(codice) ?? codice;
+  return codice;
+}
+
 export function codiceUnico(): string {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
   const b = crypto.getRandomValues(new Uint8Array(16));
